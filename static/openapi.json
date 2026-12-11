@@ -1,0 +1,661 @@
+{
+ "openapi": "3.0.3",
+ "info": {
+  "title": "GCM Study Portal API",
+  "version": "1.0.0",
+  "description": "Read-only access to the school's study material library (synced from Google Drive). Authenticate with the `X-API-Key` header when the server has API_KEYS configured. PDF URLs returned by the API are public and can be opened or downloaded directly."
+ },
+ "servers": [
+  {
+   "url": "/"
+  }
+ ],
+ "components": {
+  "securitySchemes": {
+   "ApiKey": {
+    "type": "apiKey",
+    "in": "header",
+    "name": "X-API-Key"
+   },
+   "AdminToken": {
+    "type": "apiKey",
+    "in": "header",
+    "name": "X-Admin-Token"
+   }
+  },
+  "schemas": {
+   "Item": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "type": {
+      "type": "string",
+      "enum": [
+       "file",
+       "folder"
+      ]
+     },
+     "name": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "parent_id": {
+      "type": "string",
+      "description": "'root' for top-level items"
+     },
+     "path": {
+      "type": "string",
+      "description": "Folder path, e.g. 'Class 10 / Science'"
+     },
+     "material": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "notes",
+       "papers",
+       "revision",
+       "worksheets",
+       null
+      ]
+     },
+     "material_label": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "size_bytes": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "modified_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "views": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "downloads": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "item_count": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "Folders only"
+     },
+     "view_url": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Absolute URL of the inline PDF (public, no key needed)"
+     },
+     "download_url": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Absolute URL that downloads the PDF and counts a download (public)"
+     }
+    }
+   },
+   "PageMeta": {
+    "type": "object",
+    "properties": {
+     "page": {
+      "type": "integer"
+     },
+     "limit": {
+      "type": "integer"
+     },
+     "total": {
+      "type": "integer"
+     },
+     "total_pages": {
+      "type": "integer"
+     }
+    }
+   },
+   "Error": {
+    "type": "object",
+    "properties": {
+     "error": {
+      "type": "object",
+      "properties": {
+       "code": {
+        "type": "string"
+       },
+       "message": {
+        "type": "string"
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "security": [
+  {
+   "ApiKey": []
+  }
+ ],
+ "paths": {
+  "/api/v1/health": {
+   "get": {
+    "summary": "Health check (no key needed)",
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Missing/invalid API key"
+     },
+     "429": {
+      "description": "Rate limited"
+     }
+    }
+   }
+  },
+  "/api/v1/stats": {
+   "get": {
+    "summary": "Library totals and last sync",
+    "responses": {
+     "200": {
+      "description": "Stats",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Missing/invalid API key"
+     },
+     "429": {
+      "description": "Rate limited"
+     }
+    }
+   }
+  },
+  "/api/v1/material-types": {
+   "get": {
+    "summary": "List material types with file counts",
+    "responses": {
+     "200": {
+      "description": "Types",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Missing/invalid API key"
+     },
+     "429": {
+      "description": "Rate limited"
+     }
+    }
+   }
+  },
+  "/api/v1/folders/{id}": {
+   "get": {
+    "summary": "Open a folder ('root' for the top level)",
+    "description": "Returns breadcrumbs, sub-folders, and a page of files in the folder.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "type",
+      "in": "query",
+      "description": "Filter by material type",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "notes",
+        "papers",
+        "revision",
+        "worksheets"
+       ]
+      }
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "description": "Sort order (default name)",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "name",
+        "new",
+        "popular"
+       ]
+      }
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "description": "Page number (default 1)",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "description": "Items per page (default 20, max 100)",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Folder contents",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "data": {
+           "type": "object",
+           "properties": {
+            "folder": {
+             "$ref": "#/components/schemas/Item"
+            },
+            "breadcrumbs": {
+             "type": "array",
+             "items": {
+              "type": "object"
+             }
+            },
+            "folders": {
+             "type": "array",
+             "items": {
+              "$ref": "#/components/schemas/Item"
+             }
+            },
+            "files": {
+             "type": "array",
+             "items": {
+              "$ref": "#/components/schemas/Item"
+             }
+            }
+           }
+          },
+          "meta": {
+           "$ref": "#/components/schemas/PageMeta"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Missing/invalid API key"
+     },
+     "429": {
+      "description": "Rate limited"
+     }
+    }
+   }
+  },
+  "/api/v1/files": {
+   "get": {
+    "summary": "Search / list files",
+    "parameters": [
+     {
+      "name": "q",
+      "in": "query",
+      "description": "Search words (matches file name and folder path)",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "type",
+      "in": "query",
+      "description": "Filter by material type",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "notes",
+        "papers",
+        "revision",
+        "worksheets"
+       ]
+      }
+     },
+     {
+      "name": "folder",
+      "in": "query",
+      "description": "Only files directly inside this folder id",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "description": "Sort order (default name)",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "name",
+        "new",
+        "popular"
+       ]
+      }
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "description": "Page number (default 1)",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "description": "Items per page (default 20, max 100)",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Files",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Item"
+           }
+          },
+          "meta": {
+           "$ref": "#/components/schemas/PageMeta"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Missing/invalid API key"
+     },
+     "429": {
+      "description": "Rate limited"
+     }
+    }
+   }
+  },
+  "/api/v1/files/{id}": {
+   "get": {
+    "summary": "Get one file or folder, with PDF URLs",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Item",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "data": {
+           "type": "object"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Missing/invalid API key"
+     },
+     "429": {
+      "description": "Rate limited"
+     }
+    }
+   }
+  },
+  "/api/v1/files/{id}/view": {
+   "post": {
+    "summary": "Record that a file was opened (increments views)",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Counted"
+     }
+    }
+   }
+  },
+  "/api/v1/trending": {
+   "get": {
+    "summary": "Most viewed/downloaded files",
+    "parameters": [
+     {
+      "name": "limit",
+      "in": "query",
+      "description": "Max 50, default 10",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Files",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Item"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Missing/invalid API key"
+     },
+     "429": {
+      "description": "Rate limited"
+     }
+    }
+   }
+  },
+  "/api/v1/recent": {
+   "get": {
+    "summary": "Newest files",
+    "parameters": [
+     {
+      "name": "limit",
+      "in": "query",
+      "description": "Max 50, default 10",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Files",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Item"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Missing/invalid API key"
+     },
+     "429": {
+      "description": "Rate limited"
+     }
+    }
+   }
+  },
+  "/api/v1/sync": {
+   "post": {
+    "summary": "Trigger a Drive sync now (also needs admin token)",
+    "security": [
+     {
+      "ApiKey": [],
+      "AdminToken": []
+     }
+    ],
+    "responses": {
+     "202": {
+      "description": "Started"
+     },
+     "401": {
+      "description": "Unauthorized"
+     },
+     "409": {
+      "description": "Already running"
+     }
+    }
+   },
+   "get": {
+    "summary": "Sync status and recent history",
+    "responses": {
+     "200": {
+      "description": "Status",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Missing/invalid API key"
+     },
+     "429": {
+      "description": "Rate limited"
+     }
+    }
+   }
+  },
+  "/files/{id}/view": {
+   "get": {
+    "summary": "Stream the PDF inline (public, supports Range)",
+    "security": [],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "application/pdf"
+     }
+    }
+   }
+  },
+  "/files/{id}/download": {
+   "get": {
+    "summary": "Download the PDF as an attachment and count a download (public)",
+    "security": [],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "application/pdf"
+     }
+    }
+   }
+  }
+ }
+}

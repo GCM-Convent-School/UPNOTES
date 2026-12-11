@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Study Portal - GCM Convent School, Dirba</title>
+<meta name="description" content="Study material, notes and past papers for GCM Convent School, Dirba students.">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/"><img src="/favicon.svg" alt="" width="36" height="36"><span><b>GCM Convent School, Dirba</b><small>Study Material &amp; Notes Portal</small></span></a>
+  <form class="searchbox" id="searchForm" role="search">
+    <input id="q" type="search" placeholder="Search notes, chapters, past papers…" autocomplete="off" aria-label="Search">
+    <button type="submit" aria-label="Search">&#128269;</button>
+  </form>
+  <nav><a href="#/" id="navHome">Library</a><a href="#/saved" id="navSaved">&#9733; Saved <span id="savedCount" class="pill">0</span></a></nav>
+</header>
+<main id="app" aria-live="polite"></main>
+<div id="reader" class="reader" hidden></div>
+<div id="toast" class="toast" hidden></div>
+<footer class="foot">GCM Convent School, Dirba &middot; Study material is uploaded by your teachers and updated automatically.</footer>
+<script src="/static/vendor/pdf.min.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

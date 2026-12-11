@@ -1,0 +1,28 @@
+# Install:
+#   sudo useradd --system --home /opt/gcm-portal --shell /usr/sbin/nologin gcmportal
+#   sudo mkdir -p /opt/gcm-portal && sudo cp portal .env credentials.json /opt/gcm-portal/
+#   sudo chown -R gcmportal:gcmportal /opt/gcm-portal && sudo chmod 600 /opt/gcm-portal/.env /opt/gcm-portal/credentials.json
+#   sudo cp deploy/gcm-portal.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now gcm-portal
+# Logs: journalctl -u gcm-portal -f
+[Unit]
+Description=GCM Convent School Study Portal
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=gcmportal
+Group=gcmportal
+WorkingDirectory=/opt/gcm-portal
+ExecStart=/opt/gcm-portal/portal
+Restart=on-failure
+RestartSec=5
+# Hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/gcm-portal/data
+
+[Install]
+WantedBy=multi-user.target

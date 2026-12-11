@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin – Study Portal</title><meta name="robots" content="noindex">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/static/style.css"></head>
+<body>
+<header class="top"><a class="brand" href="/"><img src="/favicon.svg" alt="" width="36" height="36"><span><b>GCM Convent School, Dirba</b><small>Portal administration</small></span></a><nav style="margin-left:auto"><a href="/">← Back to portal</a></nav></header>
+<main>
+  <div class="panel" id="login">
+    <h2 style="margin-top:0">Admin sign-in</h2>
+    <p style="color:var(--mute)">Enter the admin token from the server's <code>.env</code> file (<code>ADMIN_TOKEN</code>).</p>
+    <form id="f"><input type="password" id="tok" placeholder="Admin token" autocomplete="current-password" required> <button class="btn pri" type="submit">Sign in</button></form>
+    <p id="lerr" class="err"></p>
+  </div>
+  <div id="dash" hidden>
+    <div class="panel">
+      <h2 style="margin-top:0">Google Drive sync</h2>
+      <p id="info"></p>
+      <button class="btn pri" id="sync">🔄 Sync now</button> <button class="btn" id="out">Sign out</button>
+      <p id="msg" style="color:var(--mute)"></p>
+    </div>
+    <div class="panel"><h3 style="margin-top:0">Recent syncs</h3>
+      <table><thead><tr><th>Started (UTC)</th><th>Trigger</th><th>Status</th><th>Result</th></tr></thead><tbody id="hist"></tbody></table></div>
+  </div>
+</main>
+<script src="/static/admin.js"></script>
+</body></html>
