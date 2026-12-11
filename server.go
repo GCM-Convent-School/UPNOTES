@@ -9,18 +9,22 @@ import (
 	"mime"
 	"net/http"
 	"os"
+	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
 
 type App struct {
-	cfg    Config
-	db     *DB
-	syncer *Syncer
-	cache  *Cache
-	static fs.FS
-	limits *limiter
+	cfg        Config
+	db         *DB
+	syncer     *Syncer
+	cache      *Cache
+	static     fs.FS
+	limits     *limiter
+	authLimits *limiter
+	g          googleState
 }
 
 var idRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
@@ -47,6 +51,7 @@ func (a *App) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/browse", a.browse)
 	mux.HandleFunc("GET /api/home", a.home)
+	mux.HandleFunc("GET /api/explore", a.explore)
 	mux.HandleFunc("GET /api/search", a.search)
 	mux.HandleFunc("GET /api/files", a.filesByIDs)
 	mux.HandleFunc("GET /api/files/{id}", a.fileInfo)
@@ -54,6 +59,38 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("GET /files/{id}/view", func(w http.ResponseWriter, r *http.Request) { a.serveFile(w, r, false) })
 	mux.HandleFunc("GET /files/{id}/download", func(w http.ResponseWriter, r *http.Request) { a.serveFile(w, r, true) })
 	mux.HandleFunc("GET /api/status", a.status)
+	mux.HandleFunc("POST /api/auth/register", a.register)
+	mux.HandleFunc("POST /api/auth/login", a.login)
+	mux.HandleFunc("POST /api/auth/logout", a.logout)
+	mux.HandleFunc("GET /api/auth/me", a.me)
+	mux.HandleFunc("POST /api/auth/password", a.authed(a.changePassword))
+	mux.HandleFunc("GET /api/me/progress", a.authed(a.getProgress))
+	mux.HandleFunc("PUT /api/me/progress/{id}", a.authed(a.putProgress))
+	mux.HandleFunc("GET /api/notices", a.publicNotices)
+	mux.HandleFunc("GET /api/admin/notices", a.adminListNotices)
+	mux.HandleFunc("POST /api/admin/notices", a.adminAddNotice)
+	mux.HandleFunc("DELETE /api/admin/notices/{id}", a.adminDeleteNotice)
+	mux.HandleFunc("POST /api/admin/notices/{id}/pin", a.adminPinNotice)
+	mux.HandleFunc("GET /api/admin/students", a.adminStudents)
+	mux.HandleFunc("GET /api/admin/staff", a.adminListStaff)
+	mux.HandleFunc("POST /api/admin/staff", a.adminAddStaff)
+	mux.HandleFunc("DELETE /api/admin/staff/{id}", a.adminDeleteStaff)
+	mux.HandleFunc("GET /api/admin/uploads", a.adminListUploads)
+	mux.HandleFunc("POST /api/admin/uploads", a.adminUpload)
+	mux.HandleFunc("DELETE /api/admin/uploads/{id}", a.adminDeleteUpload)
+	mux.HandleFunc("GET /api/admin/me", a.adminMe)
+	mux.HandleFunc("GET /api/admin/library", a.adminLibrary)
+	mux.HandleFunc("PUT /api/admin/library/{id}", a.adminAssign)
+	mux.HandleFunc("GET /api/admin/google", a.googleStatus)
+	mux.HandleFunc("POST /api/admin/google/credentials", a.googleSaveCreds)
+	mux.HandleFunc("DELETE /api/admin/google/credentials", a.googleClearCreds)
+	mux.HandleFunc("POST /api/admin/google/connect", a.googleConnect)
+	mux.HandleFunc("GET /api/admin/google/callback", a.googleCallback)
+	mux.HandleFunc("GET /api/admin/google/folders", a.googleFolders)
+	mux.HandleFunc("POST /api/admin/google/folder", a.googleSetFolder)
+	mux.HandleFunc("POST /api/admin/google/disconnect", a.googleDisconnect)
+	mux.HandleFunc("POST /api/admin/students/{id}/reset", a.adminResetPassword)
+	mux.HandleFunc("DELETE /api/admin/students/{id}", a.adminDeleteStudent)
 	mux.HandleFunc("POST /api/admin/sync", a.adminSync)
 	mux.HandleFunc("GET /api/admin/status", a.adminStatus)
 	mux.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) { a.page(w, r, "admin.html") })
@@ -89,9 +126,23 @@ func (a *App) page(w http.ResponseWriter, r *http.Request, name string) {
 	w.Write(b)
 }
 
+func truncateUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	n := 0
+	for i := range s {
+		if i > maxBytes {
+			break
+		}
+		n = i
+	}
+	return s[:n]
+}
+
 func (a *App) staticFile(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(r.URL.Path, "/static/")
-	if name == "" || strings.Contains(name, "..") {
+	if name == "" || !fs.ValidPath(name) {
 		http.NotFound(w, r)
 		return
 	}
@@ -100,7 +151,7 @@ func (a *App) staticFile(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	ct := mime.TypeByExtension(name[strings.LastIndex(name, "."):])
+	ct := mime.TypeByExtension(path.Ext(name))
 	if ct == "" {
 		ct = "application/octet-stream"
 	}
@@ -137,20 +188,34 @@ func (a *App) browse(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) home(w http.ResponseWriter, r *http.Request) {
-	tr, _ := a.db.trending(8)
-	rc, _ := a.db.recent(8)
+	tr, err := a.db.trending(8)
+	if err != nil {
+		jerr(w, 500, "database error")
+		return
+	}
+	rc, err := a.db.recent(8)
+	if err != nil {
+		jerr(w, 500, "database error")
+		return
+	}
+	topics, err := a.db.recentTopics(8)
+	if err != nil {
+		jerr(w, 500, "database error")
+		return
+	}
+	topicFiles := map[string][]string{}
+	for _, t := range topics {
+		topicFiles[t.ID] = a.db.fileIDsIn(t.ID, 100)
+	}
 	files, folders := a.db.totals()
 	writeJSON(w, 200, map[string]any{
-		"trending": tr, "recent": rc, "counts": a.db.materialCounts(),
+		"trending": tr, "recent": rc, "topics": topics, "topic_files": topicFiles, "counts": a.db.materialCounts(),
 		"labels": materialLabels, "files": files, "folders": folders,
 	})
 }
 
 func (a *App) search(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query().Get("q")
-	if len(q) > 100 {
-		q = q[:100]
-	}
+	q := truncateUTF8(r.URL.Query().Get("q"), 100)
 	items, err := a.db.search(q, validType(r.URL.Query().Get("type")), 100)
 	if err != nil {
 		jerr(w, 500, "database error")
@@ -206,7 +271,12 @@ func (a *App) serveFile(w http.ResponseWriter, r *http.Request, download bool) {
 		http.NotFound(w, r)
 		return
 	}
-	path, err := a.cache.Path(r.Context(), n)
+	var path string
+	if strings.HasPrefix(id, uploadPrefix) {
+		path = a.uploadPath(id)
+	} else {
+		path, err = a.cache.Path(r.Context(), n)
+	}
 	if err != nil {
 		log.Printf("serve %s: %v", id, err)
 		http.Error(w, "This document is temporarily unavailable. Please try again shortly.", http.StatusBadGateway)
@@ -218,20 +288,26 @@ func (a *App) serveFile(w http.ResponseWriter, r *http.Request, download bool) {
 		return
 	}
 	defer f.Close()
-	fi, _ := f.Stat()
-	name := n.Name
+	fi, err := f.Stat()
+	if err != nil {
+		http.Error(w, "unavailable", http.StatusBadGateway)
+		return
+	}
+	name := strings.NewReplacer("/", "_", "\\", "_").Replace(n.Name)
 	if !strings.HasSuffix(strings.ToLower(name), ".pdf") {
 		name += ".pdf"
 	}
 	disp := "inline"
 	if download {
 		disp = "attachment"
-		if r.Header.Get("Range") == "" {
+		if r.Method == http.MethodGet && r.Header.Get("Range") == "" {
 			a.db.bump(id, "downloads")
 		}
 	}
 	w.Header().Set("Content-Type", "application/pdf")
-	w.Header().Set("Content-Disposition", mime.FormatMediaType(disp, map[string]string{"filename": name}))
+	if cd := mime.FormatMediaType(disp, map[string]string{"filename": name}); cd != "" {
+		w.Header().Set("Content-Disposition", cd)
+	}
 	w.Header().Set("Cache-Control", "private, max-age=300")
 	http.ServeContent(w, r, name, fi.ModTime(), f)
 }
@@ -248,9 +324,15 @@ func (a *App) status(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) adminAuth(r *http.Request) bool {
+	if a.cfg.AdminToken == "" {
+		return false
+	}
 	tok := r.Header.Get("X-Admin-Token")
 	if tok == "" {
-		tok = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		tok, _ = strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	}
+	if tok == "" {
+		return false
 	}
 	x, y := sha256.Sum256([]byte(tok)), sha256.Sum256([]byte(a.cfg.AdminToken))
 	return subtle.ConstantTimeCompare(x[:], y[:]) == 1
@@ -260,8 +342,22 @@ func (a *App) adminOK(w http.ResponseWriter, r *http.Request) bool {
 	if a.adminAuth(r) {
 		return true
 	}
+	if u := a.staffSession(r); u != nil {
+		if r.Method != http.MethodGet && !sameOrigin(r) {
+			jerr(w, 403, "cross-site request blocked")
+			return false
+		}
+		return true
+	}
+	if a.limits != nil {
+		if ok, _, reset := a.limits.allow("admin-fail:" + a.clientIP(r)); !ok {
+			w.Header().Set("Retry-After", strconv.Itoa(max(int(time.Until(reset).Seconds())+1, 1)))
+			jerr(w, 429, "too many attempts, slow down")
+			return false
+		}
+	}
 	time.Sleep(500 * time.Millisecond) // slow down guessing
-	jerr(w, 401, "invalid admin token")
+	jerr(w, 401, "please sign in as admin")
 	return false
 }
 
@@ -283,7 +379,37 @@ func (a *App) adminStatus(w http.ResponseWriter, r *http.Request) {
 	files, folders := a.db.totals()
 	writeJSON(w, 200, map[string]any{"files": files, "folders": folders, "syncing": a.syncer.Running(),
 		"history": a.db.syncHistory(10), "interval_minutes": int(a.cfg.Interval.Minutes()),
-		"drive_configured": a.syncer.src != nil, "demo": a.cfg.Demo})
+		"drive_configured": a.syncer.hasSource(), "demo": a.cfg.Demo})
 }
 
 func fsReadFile(f fs.FS, name string) ([]byte, error) { return fs.ReadFile(f, name) }
+
+func clip(s string) string { return truncateUTF8(strings.TrimSpace(s), 80) }
+
+// filterOpts reads the shared filter query parameters (q, type, class, subject, date).
+func filterOpts(r *http.Request) ListOpts {
+	q := r.URL.Query()
+	return ListOpts{Q: truncateUTF8(q.Get("q"), 100), Type: validType(q.Get("type")),
+		Class: clip(q.Get("class")), Subject: clip(q.Get("subject")), Since: dateSince(q.Get("date"))}
+}
+
+// explore powers the home page: filtered, paged files plus dropdown options with counts.
+func (a *App) explore(w http.ResponseWriter, r *http.Request) {
+	o := filterOpts(r)
+	o.Sort = "new"
+	if sv := r.URL.Query().Get("sort"); sv == "name" || sv == "popular" || sv == "new" {
+		o.Sort = sv
+	}
+	o.Limit = intParam(r, "limit", 24, 1, 60)
+	o.Offset = intParam(r, "offset", 0, 0, 1000000)
+	items, total, err := a.db.listFiles(o)
+	if err != nil {
+		jerr(w, 500, "database error")
+		return
+	}
+	resp := map[string]any{"items": items, "total": total, "offset": o.Offset}
+	if o.Offset == 0 {
+		resp["facets"] = a.db.facets(o)
+	}
+	writeJSON(w, 200, resp)
+}

@@ -25,6 +25,9 @@ type Config struct {
 	BaseURL    string
 	RateLimit  int
 	TrustProxy bool
+	UploadDir  string
+	GoogleID   string
+	GoogleSec  string
 }
 
 // loadDotEnv reads KEY=VALUE lines from path; real environment variables win.
@@ -77,6 +80,9 @@ func loadConfig() Config {
 		CORSOrigin: env("CORS_ORIGINS", ""),
 		BaseURL:    strings.TrimRight(env("PUBLIC_BASE_URL", ""), "/"),
 		TrustProxy: env("TRUST_PROXY", "") == "1",
+		UploadDir:  env("UPLOAD_DIR", "data/uploads"),
+		GoogleID:   env("GOOGLE_CLIENT_ID", ""),
+		GoogleSec:  env("GOOGLE_CLIENT_SECRET", ""),
 	}
 	for _, k := range strings.Split(env("API_KEYS", ""), ",") {
 		if k = strings.TrimSpace(k); k != "" {

@@ -24,10 +24,14 @@ func main() {
 	if err := os.MkdirAll(cfg.CacheDir, 0o755); err != nil {
 		log.Fatal(err)
 	}
+	if err := os.MkdirAll(cfg.UploadDir, 0o755); err != nil {
+		log.Fatal(err)
+	}
 	db, err := openDB(cfg.DBPath)
 	if err != nil {
 		log.Fatalf("database: %v", err)
 	}
+	defer db.Close()
 
 	var src Source
 	switch {
@@ -45,14 +49,20 @@ func main() {
 		}
 	}
 
+	if !cfg.Demo {
+		if gs := savedGoogleSource(cfg, db); gs != nil {
+			src = gs
+			log.Print("Google Drive: using the connected Google account")
+		}
+	}
+
 	cache := &Cache{dir: cfg.CacheDir, src: src}
 	syncer := &Syncer{db: db, src: src, cache: cache}
 	sub, _ := fs.Sub(staticFS, "static")
 	app := &App{cfg: cfg, db: db, syncer: syncer, cache: cache, static: sub,
-		limits: &limiter{max: cfg.RateLimit, wins: map[string]*struct {
-			n     int
-			reset time.Time
-		}{}}}
+		limits: newLimiter(cfg.RateLimit), authLimits: newLimiter(10)}
+
+	app.bootstrapAdmin()
 
 	go func() {
 		syncer.Start("startup")

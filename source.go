@@ -32,10 +32,12 @@ type Source interface {
 
 const (
 	driveScope  = "https://www.googleapis.com/auth/drive.readonly"
-	driveAPI    = "https://www.googleapis.com/drive/v3/files"
 	folderMime  = "application/vnd.google-apps.folder"
 	maxFileSize = 200 << 20
 )
+
+// Drive endpoints are variables so tests can point them at a mock server.
+var driveAPI = "https://www.googleapis.com/drive/v3/files"
 
 type driveSource struct {
 	client *http.Client
@@ -60,9 +62,10 @@ func (s *driveSource) RootID() string { return s.root }
 func (s *driveSource) List(ctx context.Context, folderID string) ([]Remote, error) {
 	var out []Remote
 	token := ""
+	safeID := strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(folderID)
 	for {
 		q := url.Values{}
-		q.Set("q", fmt.Sprintf("'%s' in parents and trashed=false", strings.ReplaceAll(folderID, "'", "")))
+		q.Set("q", fmt.Sprintf("'%s' in parents and trashed=false", safeID))
 		q.Set("fields", "nextPageToken,files(id,name,mimeType,size,modifiedTime)")
 		q.Set("pageSize", "1000")
 		q.Set("supportsAllDrives", "true")
@@ -70,7 +73,10 @@ func (s *driveSource) List(ctx context.Context, folderID string) ([]Remote, erro
 		if token != "" {
 			q.Set("pageToken", token)
 		}
-		req, _ := http.NewRequestWithContext(ctx, "GET", driveAPI+"?"+q.Encode(), nil)
+		req, err := http.NewRequestWithContext(ctx, "GET", driveAPI+"?"+q.Encode(), nil)
+		if err != nil {
+			return nil, err
+		}
 		resp, err := s.client.Do(req)
 		if err != nil {
 			return nil, err
@@ -84,7 +90,7 @@ func (s *driveSource) List(ctx context.Context, folderID string) ([]Remote, erro
 				Message string `json:"message"`
 			} `json:"error"`
 		}
-		err = json.NewDecoder(resp.Body).Decode(&body)
+		err = json.NewDecoder(io.LimitReader(resp.Body, 10<<20)).Decode(&body)
 		resp.Body.Close()
 		if err != nil {
 			return nil, fmt.Errorf("drive list: bad response (%s): %w", resp.Status, err)
@@ -98,7 +104,8 @@ func (s *driveSource) List(ctx context.Context, folderID string) ([]Remote, erro
 		}
 		for _, f := range body.Files {
 			isFolder := f.MimeType == folderMime
-			isPDF := f.MimeType == "application/pdf" || strings.HasSuffix(strings.ToLower(f.Name), ".pdf")
+			isWorkspace := strings.HasPrefix(f.MimeType, "application/vnd.google-apps.")
+			isPDF := f.MimeType == "application/pdf" || (!isWorkspace && strings.HasSuffix(strings.ToLower(f.Name), ".pdf"))
 			if !isFolder && !isPDF {
 				continue
 			}
@@ -114,7 +121,10 @@ func (s *driveSource) List(ctx context.Context, folderID string) ([]Remote, erro
 
 func (s *driveSource) Fetch(ctx context.Context, id string, w io.Writer) error {
 	u := fmt.Sprintf("%s/%s?alt=media&supportsAllDrives=true", driveAPI, url.PathEscape(id))
-	req, _ := http.NewRequestWithContext(ctx, "GET", u, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
+	if err != nil {
+		return err
+	}
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return err

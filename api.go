@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"net"
 	"net/http"
 	"strconv"
@@ -20,6 +21,8 @@ type APIItem struct {
 	Title         string  `json:"title"`
 	ParentID      string  `json:"parent_id"`
 	Path          string  `json:"path"`
+	Class         string  `json:"class"`
+	Subject       string  `json:"subject"`
 	Material      *string `json:"material"`
 	MaterialLabel *string `json:"material_label"`
 	SizeBytes     *int64  `json:"size_bytes"`
@@ -38,19 +41,29 @@ type pageMeta struct {
 	TotalPages int `json:"total_pages"`
 }
 
+func safeHost(h string) string {
+	if h == "" || strings.ContainsAny(h, "/\\?#@ \t\r\n") {
+		return ""
+	}
+	return h
+}
+
 func (a *App) baseURL(r *http.Request) string {
 	if a.cfg.BaseURL != "" {
 		return a.cfg.BaseURL
 	}
 	scheme := "http"
-	if r.TLS != nil || (a.cfg.TrustProxy && r.Header.Get("X-Forwarded-Proto") == "https") {
+	if r.TLS != nil || (a.cfg.TrustProxy && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")) {
 		scheme = "https"
 	}
-	return scheme + "://" + r.Host
+	if host := safeHost(r.Host); host != "" {
+		return scheme + "://" + host
+	}
+	return ""
 }
 
 func (a *App) toItem(r *http.Request, n Node) APIItem {
-	it := APIItem{ID: n.ID, Type: "file", Name: n.Name, Title: strings.TrimSuffix(n.Name, ".pdf"), ParentID: n.ParentID, Path: n.Path}
+	it := APIItem{ID: n.ID, Type: "file", Name: n.Name, Title: strings.TrimSuffix(n.Name, ".pdf"), ParentID: n.ParentID, Path: n.Path, Class: n.Class, Subject: n.Subject}
 	if n.IsFolder {
 		it.Type = "folder"
 		it.ItemCount = &n.Children
@@ -125,6 +138,13 @@ type limiter struct {
 	}
 }
 
+func newLimiter(max int) *limiter {
+	return &limiter{max: max, wins: map[string]*struct {
+		n     int
+		reset time.Time
+	}{}}
+}
+
 func (l *limiter) allow(key string) (ok bool, remaining int, reset time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -151,7 +171,13 @@ func (l *limiter) allow(key string) (ok bool, remaining int, reset time.Time) {
 func (a *App) clientIP(r *http.Request) string {
 	if a.cfg.TrustProxy {
 		if xf := r.Header.Get("X-Forwarded-For"); xf != "" {
-			return strings.TrimSpace(strings.Split(xf, ",")[0])
+			parts := strings.Split(xf, ",")
+			for i := len(parts) - 1; i >= 0; i-- {
+				ip := strings.TrimSpace(parts[i])
+				if net.ParseIP(ip) != nil {
+					return ip
+				}
+			}
 		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -167,11 +193,17 @@ func (a *App) apiKeyOK(r *http.Request) (string, bool) {
 	}
 	k := r.Header.Get("X-API-Key")
 	if k == "" {
-		k = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		k, _ = strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	}
+	if k == "" {
+		return "", false
 	}
 	got := sha256.Sum256([]byte(k))
 	ok := false
 	for _, want := range a.cfg.APIKeys {
+		if want == "" {
+			continue
+		}
 		w := sha256.Sum256([]byte(want))
 		if subtle.ConstantTimeCompare(got[:], w[:]) == 1 {
 			ok = true
@@ -187,22 +219,31 @@ func (a *App) v1(h http.HandlerFunc, needKey bool) http.HandlerFunc {
 		if needKey {
 			k, ok := a.apiKeyOK(r)
 			if !ok {
+				if a.limits != nil {
+					if allowed, _, reset := a.limits.allow("authfail:" + a.clientIP(r)); !allowed {
+						w.Header().Set("Retry-After", strconv.Itoa(max(int(time.Until(reset).Seconds())+1, 1)))
+						apiErr(w, 429, "rate_limited", "too many failed attempts, slow down")
+						return
+					}
+				}
 				time.Sleep(300 * time.Millisecond)
 				apiErr(w, 401, "unauthorized", "missing or invalid API key (send X-API-Key header)")
 				return
 			}
 			if k != "" {
 				s := sha256.Sum256([]byte(k))
-				id = "key:" + string(s[:6])
+				id = "key:" + hex.EncodeToString(s[:6])
 			}
 		}
-		ok, rem, reset := a.limits.allow(id)
-		w.Header().Set("X-RateLimit-Limit", strconv.Itoa(a.cfg.RateLimit))
-		w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(rem))
-		if !ok {
-			w.Header().Set("Retry-After", strconv.Itoa(int(time.Until(reset).Seconds())+1))
-			apiErr(w, 429, "rate_limited", "too many requests, slow down")
-			return
+		if a.limits != nil {
+			ok, rem, reset := a.limits.allow(id)
+			w.Header().Set("X-RateLimit-Limit", strconv.Itoa(a.cfg.RateLimit))
+			w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(rem))
+			if !ok {
+				w.Header().Set("Retry-After", strconv.Itoa(max(int(time.Until(reset).Seconds())+1, 1)))
+				apiErr(w, 429, "rate_limited", "too many requests, slow down")
+				return
+			}
 		}
 		h(w, r)
 	}
@@ -220,24 +261,28 @@ func (a *App) cors(next http.Handler) http.Handler {
 		}
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		origin := r.Header.Get("Origin")
-		if origin != "" && (strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/files/")) {
-			if star || allowed[origin] {
-				h := w.Header()
-				if star {
-					h.Set("Access-Control-Allow-Origin", "*")
-				} else {
-					h.Set("Access-Control-Allow-Origin", origin)
-					h.Add("Vary", "Origin")
-				}
-				h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-				h.Set("Access-Control-Allow-Headers", "X-API-Key, Authorization, Content-Type, X-Admin-Token, Range")
-				h.Set("Access-Control-Expose-Headers", "Content-Disposition, Content-Length, Content-Range, X-RateLimit-Remaining, Retry-After")
-				h.Set("Access-Control-Max-Age", "600")
+		if strings.HasPrefix(r.URL.Path, "/api/v1/") || strings.HasPrefix(r.URL.Path, "/files/") {
+			if !star && len(allowed) > 0 {
+				w.Header().Add("Vary", "Origin")
 			}
-			if r.Method == http.MethodOptions {
-				w.WriteHeader(http.StatusNoContent)
-				return
+			origin := r.Header.Get("Origin")
+			if origin != "" {
+				if star || allowed[origin] {
+					h := w.Header()
+					if star {
+						h.Set("Access-Control-Allow-Origin", "*")
+					} else {
+						h.Set("Access-Control-Allow-Origin", origin)
+					}
+					h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+					h.Set("Access-Control-Allow-Headers", "X-API-Key, Authorization, Content-Type, X-Admin-Token, Range")
+					h.Set("Access-Control-Expose-Headers", "Content-Disposition, Content-Length, Content-Range, X-RateLimit-Remaining, Retry-After")
+					h.Set("Access-Control-Max-Age", "600")
+				}
+				if r.Method == http.MethodOptions {
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
 			}
 		}
 		next.ServeHTTP(w, r)
@@ -253,11 +298,13 @@ func (a *App) registerV1(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/stats", a.v1(a.v1Stats, true))
 	mux.HandleFunc("GET /api/v1/material-types", a.v1(a.v1Types, true))
 	mux.HandleFunc("GET /api/v1/folders/{id}", a.v1(a.v1Folder, true))
+	mux.HandleFunc("GET /api/v1/filters", a.v1(a.v1Filters, true))
 	mux.HandleFunc("GET /api/v1/files", a.v1(a.v1Files, true))
 	mux.HandleFunc("GET /api/v1/files/{id}", a.v1(a.v1File, true))
 	mux.HandleFunc("POST /api/v1/files/{id}/view", a.v1(a.v1CountView, true))
 	mux.HandleFunc("GET /api/v1/trending", a.v1(a.v1Trending, true))
 	mux.HandleFunc("GET /api/v1/recent", a.v1(a.v1Recent, true))
+	mux.HandleFunc("GET /api/v1/notices", a.v1(a.v1Notices, true))
 	mux.HandleFunc("POST /api/v1/sync", a.v1(a.v1Sync, true))
 	mux.HandleFunc("GET /api/v1/sync", a.v1(a.v1SyncStatus, true))
 }
@@ -308,7 +355,11 @@ func (a *App) v1Folder(w http.ResponseWriter, r *http.Request) {
 	}
 	page, limit := paging(r)
 	typ := validType(r.URL.Query().Get("type"))
-	all, _ := a.db.browse(id, "", "name")
+	all, err := a.db.browse(id, "", "name")
+	if err != nil {
+		apiErr(w, 500, "internal", "database error")
+		return
+	}
 	folders := []Node{}
 	for _, n := range all {
 		if n.IsFolder {
@@ -336,12 +387,10 @@ func (a *App) v1Files(w http.ResponseWriter, r *http.Request) {
 		apiErr(w, 400, "bad_request", "invalid folder id")
 		return
 	}
-	qs := q.Get("q")
-	if len(qs) > 100 {
-		qs = qs[:100]
-	}
-	items, total, err := a.db.listFiles(ListOpts{Q: qs, Type: validType(q.Get("type")), Folder: folder,
-		Sort: validSort(q.Get("sort")), Limit: limit, Offset: (page - 1) * limit})
+	qs := truncateUTF8(q.Get("q"), 100)
+	o := filterOpts(r)
+	o.Q, o.Folder, o.Sort, o.Limit, o.Offset = qs, folder, validSort(q.Get("sort")), limit, (page-1)*limit
+	items, total, err := a.db.listFiles(o)
 	if err != nil {
 		apiErr(w, 500, "internal", "database error")
 		return
@@ -371,12 +420,20 @@ func (a *App) v1CountView(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) v1Trending(w http.ResponseWriter, r *http.Request) {
-	ns, _ := a.db.trending(intParam(r, "limit", 10, 1, 50))
+	ns, err := a.db.trending(intParam(r, "limit", 10, 1, 50))
+	if err != nil {
+		apiErr(w, 500, "internal", "database error")
+		return
+	}
 	apiOK(w, a.toItems(r, ns), nil)
 }
 
 func (a *App) v1Recent(w http.ResponseWriter, r *http.Request) {
-	ns, _ := a.db.recent(intParam(r, "limit", 10, 1, 50))
+	ns, err := a.db.recent(intParam(r, "limit", 10, 1, 50))
+	if err != nil {
+		apiErr(w, 500, "internal", "database error")
+		return
+	}
 	apiOK(w, a.toItems(r, ns), nil)
 }
 
@@ -402,4 +459,18 @@ func (a *App) v1SyncStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	apiOK(w, map[string]any{"syncing": a.syncer.Running(), "interval_minutes": int(a.cfg.Interval.Minutes()), "history": h}, nil)
+}
+
+// v1Filters lists the dropdown options (classes, subjects, types, dates) with counts for the current filters.
+func (a *App) v1Filters(w http.ResponseWriter, r *http.Request) {
+	apiOK(w, a.db.facets(filterOpts(r)), nil)
+}
+
+func (a *App) v1Notices(w http.ResponseWriter, r *http.Request) {
+	ns, err := a.db.listNotices(false, 50)
+	if err != nil {
+		apiErr(w, 500, "internal", "database error")
+		return
+	}
+	apiOK(w, ns, nil)
 }

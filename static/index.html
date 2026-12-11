@@ -3,24 +3,44 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Study Portal - GCM Convent School, Dirba</title>
+<title>UPNOTES · GCM Convent School</title>
 <meta name="description" content="Study material, notes and past papers for GCM Convent School, Dirba students.">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/style.css">
 </head>
-<body>
-<header class="top">
-  <a class="brand" href="#/"><img src="/favicon.svg" alt="" width="36" height="36"><span><b>GCM Convent School, Dirba</b><small>Study Material &amp; Notes Portal</small></span></a>
-  <form class="searchbox" id="searchForm" role="search">
-    <input id="q" type="search" placeholder="Search notes, chapters, past papers…" autocomplete="off" aria-label="Search">
-    <button type="submit" aria-label="Search">&#128269;</button>
-  </form>
-  <nav><a href="#/" id="navHome">Library</a><a href="#/saved" id="navSaved">&#9733; Saved <span id="savedCount" class="pill">0</span></a></nav>
-</header>
-<main id="app" aria-live="polite"></main>
+<body class="app">
+<div class="shell">
+  <aside class="side" id="side" aria-label="Main menu">
+    <a class="brand" href="#/"><img src="/favicon.svg" alt="" width="40" height="40"><span><b>UPNOTES</b><small>GCM Convent School</small></span></a>
+    <nav class="menu">
+      <a href="#/" data-nav="home" id="navHome"><i>&#127968;</i><span>Dashboard</span></a>
+      <a href="#/notices" data-nav="notices"><i>&#128226;</i><span>Notice board</span><em class="count" data-count="notices"></em></a>
+      <a href="#/saved" data-nav="saved" id="navSaved"><i>&#11088;</i><span>Saved list</span><em id="savedCount" class="count">0</em></a>
+      <div class="menu-title">Browse by type</div>
+      <a href="#/?type=notes" data-nav="type:notes"><i>&#128216;</i><span>Class Notes</span><em class="count" data-count="notes"></em></a>
+      <a href="#/?type=papers" data-nav="type:papers"><i>&#128221;</i><span>Past Papers</span><em class="count" data-count="papers"></em></a>
+      <a href="#/?type=revision" data-nav="type:revision"><i>&#128161;</i><span>Revision</span><em class="count" data-count="revision"></em></a>
+      <a href="#/?type=worksheets" data-nav="type:worksheets"><i>&#9999;&#65039;</i><span>Worksheets</span><em class="count" data-count="worksheets"></em></a>
+    </nav>
+    <div class="side-foot"><div class="mini-prog" id="sideProg"></div><a class="admin-link" href="/admin">Teacher / admin</a></div>
+  </aside>
+  <div class="scrim" id="scrim" hidden></div>
+  <div class="col">
+    <header class="topbar">
+      <button class="burger" id="burger" aria-label="Open menu" aria-controls="side" aria-expanded="false">&#9776;</button>
+      <form class="searchbox" id="searchForm" role="search">
+        <span aria-hidden="true">&#128269;</span>
+        <input id="q" type="search" placeholder="Search notes, chapters, past papers…" autocomplete="off" aria-label="Search">
+      </form>
+      <a class="pill-link" href="#/saved">&#11088; Saved</a>
+      <div class="acct" id="acct"></div>
+    </header>
+    <main id="app" aria-live="polite"></main>
+    <footer class="foot">GCM Convent School, Dirba &middot; Study material is uploaded by your teachers and updated automatically.</footer>
+  </div>
+</div>
 <div id="reader" class="reader" hidden></div>
 <div id="toast" class="toast" hidden></div>
-<footer class="foot">GCM Convent School, Dirba &middot; Study material is uploaded by your teachers and updated automatically.</footer>
 <script src="/static/vendor/pdf.min.js"></script>
 <script src="/static/app.js"></script>
 </body>

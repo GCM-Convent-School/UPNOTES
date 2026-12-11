@@ -1,25 +1,151 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Admin – Study Portal</title><meta name="robots" content="noindex">
+<title>Admin – UPNOTES</title><meta name="robots" content="noindex">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/static/style.css"></head>
 <body>
-<header class="top"><a class="brand" href="/"><img src="/favicon.svg" alt="" width="36" height="36"><span><b>GCM Convent School, Dirba</b><small>Portal administration</small></span></a><nav style="margin-left:auto"><a href="/">← Back to portal</a></nav></header>
+<header class="top"><a class="brand" href="/"><img src="/favicon.svg" alt="" width="36" height="36"><span><b>UPNOTES</b><small>GCM Convent School · Admin</small></span></a><nav style="margin-left:auto"><a href="/">← Back to portal</a></nav></header>
 <main>
-  <div class="panel" id="login">
+  <div class="panel" id="login" style="max-width:460px;margin-inline:auto">
     <h2 style="margin-top:0">Admin sign-in</h2>
-    <p style="color:var(--mute)">Enter the admin token from the server's <code>.env</code> file (<code>ADMIN_TOKEN</code>).</p>
-    <form id="f"><input type="password" id="tok" placeholder="Admin token" autocomplete="current-password" required> <button class="btn pri" type="submit">Sign in</button></form>
+    <form id="f" class="aform">
+      <div id="byAccount">
+        <label class="fld"><span>Username or mobile number</span><input id="ident" autocomplete="username" required></label>
+        <label class="fld"><span>Password</span><input type="password" id="pw" autocomplete="current-password" required></label>
+      </div>
+      <div id="byToken" hidden>
+        <label class="fld"><span>Admin token (<code>ADMIN_TOKEN</code> in the server's <code>.env</code>)</span><input type="password" id="tok" autocomplete="off"></label>
+      </div>
+      <button class="btn pri wide" type="submit">Sign in</button>
+    </form>
     <p id="lerr" class="err"></p>
+    <p style="text-align:center;margin:0"><a href="#" id="swap" style="color:var(--blue);font-weight:700;font-size:14px">Use the admin token instead</a></p>
   </div>
+
   <div id="dash" hidden>
-    <div class="panel">
-      <h2 style="margin-top:0">Google Drive sync</h2>
+    <div class="panel adminbar"><div>Signed in as <b id="who"></b></div><button class="btn" id="out">Sign out</button></div>
+    <nav class="tabs" id="tabs" role="tablist">
+      <button data-tab="notices" class="on">📢 Notices</button>
+      <button data-tab="upload">📤 Upload notes</button>
+      <button data-tab="library">📚 Assign class</button>
+      <button data-tab="students">🎓 Students</button>
+      <button data-tab="sync">🔄 Drive sync</button>
+      <button data-tab="staff" id="staffTab" hidden>👩‍🏫 Teachers</button>
+    </nav>
+
+    <section data-panel="notices" class="panel">
+      <h2 style="margin-top:0">Write a notice</h2>
+      <p style="color:var(--mute);margin-top:0">Notices appear on every student's dashboard and on the Notice board page.</p>
+      <form id="nform" class="aform">
+        <input id="ntitle" placeholder="Title (e.g. Unit test schedule)" maxlength="120" required>
+        <textarea id="nbody" placeholder="Message" rows="4" maxlength="2000" required></textarea>
+        <div class="arow">
+          <label><input type="checkbox" id="npin"> 📌 Pin to top</label>
+          <label>Hide after <input type="date" id="nexp"></label>
+          <button class="btn pri" type="submit">Post notice</button>
+        </div>
+      </form>
+      <p id="nmsg" style="color:var(--mute)"></p>
+      <div id="nlist"></div>
+    </section>
+
+    <section data-panel="upload" class="panel" hidden>
+      <h2 style="margin-top:0">Upload notes</h2>
+      <p style="color:var(--mute);margin-top:0">PDF files only (up to 25 MB each). Students see them straight away under the class, subject and type you choose.</p>
+      <p id="udest" class="udest"></p>
+      <form id="uform" class="aform">
+        <label class="fld" id="pcfile"><span>PDF file(s)</span><input type="file" id="ufile" accept="application/pdf,.pdf" multiple required></label>
+        <div class="grid3">
+          <label class="fld"><span>Class</span><input id="ucls" list="clsList" placeholder="e.g. 10 or Class 10" maxlength="30" required></label>
+          <label class="fld"><span>Subject</span><input id="usub" list="subList" placeholder="e.g. Science" maxlength="40" required></label>
+          <label class="fld"><span>Type</span><select id="utype" required>
+            <option value="notes">Class Notes</option><option value="papers">Past Papers</option>
+            <option value="revision">Revision Summaries</option><option value="worksheets">Worksheets</option></select></label>
+        </div>
+        <label class="fld"><span>Title (optional — uses the file name if empty; only for a single file)</span><input id="utitle" maxlength="120"></label>
+        <datalist id="clsList"></datalist><datalist id="subList"></datalist>
+        <div class="arow"><span id="umsg" style="color:var(--mute)"></span><button class="btn pri" type="submit" id="ubtn">Upload</button></div>
+      </form>
+      <h3>Uploaded from here</h3>
+      <div id="ulist"></div>
+    </section>
+
+    <section data-panel="library" class="panel" hidden>
+      <h2 style="margin-top:0">Assign class, subject &amp; type</h2>
+      <p style="color:var(--mute);margin-top:0">Files from Google Drive are sorted by their folder names. If a file shows no class, or the wrong one, set it here — your choice is kept on every future sync.</p>
+      <div class="arow" style="margin-bottom:10px">
+        <input id="lq" placeholder="Search by file name" style="flex:1;min-width:180px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;font:inherit">
+        <select id="lf" style="padding:9px 12px;border:1px solid var(--line);border-radius:10px;font:inherit;background:#fff"><option value="">All files</option><option value="unassigned">Needs class or subject</option></select>
+      </div>
+      <p id="lcount" style="color:var(--mute);margin:0 0 6px"></p>
+      <div id="llist"></div>
+      <button class="btn" id="lmore" hidden style="margin-top:10px">Load more</button>
+    </section>
+
+    <section data-panel="students" class="panel" hidden>
+      <h2 style="margin-top:0">Students</h2>
+      <p style="color:var(--mute);margin-top:0">Students create their own accounts. Reset a password if someone forgets it.</p>
+      <div class="tscroll"><table><thead><tr><th>Name</th><th>Username</th><th>Class</th><th>Read</th><th>Last seen (UTC)</th><th></th></tr></thead><tbody id="studs"></tbody></table></div>
+      <p id="smsg" style="color:var(--mute)"></p>
+    </section>
+
+    <section data-panel="sync" class="panel" hidden>
+      <h2 style="margin-top:0">Connect Google Drive</h2>
+      <p style="color:var(--mute);margin-top:0">Enter the Gmail that owns (or can see) the notes folder, sign in with Google, then pick the folder. Access is <b>read-only</b>; students never see Drive.</p>
+      <p id="gmsg" role="status"></p>
+      <div id="gsetup" hidden class="gsteps">
+        <b>Step 1 — get a Google "Client ID" (one time, about 5 minutes, free):</b>
+        <ol>
+          <li>Open <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">Google Cloud Console</a> and create a project (any name).</li>
+          <li>Open <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noopener">Google Drive API</a> and press <b>Enable</b>.</li>
+          <li>Open <a href="https://console.cloud.google.com/apis/credentials/consent" target="_blank" rel="noopener">OAuth consent screen</a> → choose <b>External</b> → fill the app name and your email → on <i>Test users</i> add the Gmail you will connect.</li>
+          <li>Open <a href="https://console.cloud.google.com/apis/credentials/oauthclient" target="_blank" rel="noopener">Create OAuth client</a> → type <b>Web application</b> → under <i>Authorized redirect URIs</i> add exactly:<br><code id="gredir"></code><br>then press Create and copy the <b>Client ID</b> and <b>Client secret</b>.</li>
+        </ol>
+        <form id="gcred" class="aform">
+          <label class="fld"><span>Client ID</span><input id="gcid" placeholder="123456-abc.apps.googleusercontent.com" autocomplete="off" required></label>
+          <label class="fld"><span>Client secret</span><input id="gcsec" type="password" placeholder="GOCSPX-…" autocomplete="off" required></label>
+          <button class="btn pri" type="submit">Save</button>
+        </form>
+      </div>
+      <form id="gform" class="aform" hidden>
+        <div class="arow"><label class="fld" style="margin:0;flex:1;min-width:220px"><span>Gmail address</span><input id="gmail" type="email" placeholder="teacher@gmail.com" maxlength="120" required autocomplete="email"></label>
+          <button class="btn pri" type="submit">Connect Google Drive</button></div>
+        <p style="margin:8px 0 0"><a href="#" id="gchange" style="color:var(--blue);font-weight:700;font-size:14px">Use a different Google Client ID</a></p>
+      </form>
+      <div id="gconn" hidden>
+        <p>✅ Connected as <b id="gemail"></b><span id="gfoldline"></span></p>
+        <div id="gwarn" hidden class="gsteps" style="margin-bottom:10px"><b>Allow uploads to Drive.</b> You connected before uploads existed. Press <i>Reconnect</i> once and approve the new permission so notes you upload here are saved into your Drive folders.<div style="margin-top:8px"><button class="btn pri" id="greconnect">Reconnect Google</button></div></div>
+        <div class="arow" style="margin-bottom:8px"><button class="btn" id="gpick">📂 Choose / change folder</button><button class="btn" id="gdisc">Disconnect</button></div>
+        <div id="gpicker" hidden class="gpicker">
+          <div class="arow"><button class="btn" data-root="root">My Drive</button><button class="btn" data-root="shared">Shared with me</button></div>
+          <div id="gcrumb" class="gcrumb"></div>
+          <div id="glist"></div>
+          <form id="glink" class="arow" style="margin-top:10px"><input id="gurl" placeholder="…or paste a folder link" style="flex:1;min-width:200px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;font:inherit"><button class="btn pri" type="submit">Use this link</button></form>
+        </div>
+      </div>
+      <hr style="border:0;border-top:1px solid var(--line);margin:20px 0">
+      <h3 style="margin-top:0">Sync</h3>
       <p id="info"></p>
-      <button class="btn pri" id="sync">🔄 Sync now</button> <button class="btn" id="out">Sign out</button>
+      <button class="btn pri" id="sync">🔄 Sync now</button>
       <p id="msg" style="color:var(--mute)"></p>
-    </div>
-    <div class="panel"><h3 style="margin-top:0">Recent syncs</h3>
-      <table><thead><tr><th>Started (UTC)</th><th>Trigger</th><th>Status</th><th>Result</th></tr></thead><tbody id="hist"></tbody></table></div>
+      <h3>Recent syncs</h3>
+      <div class="tscroll"><table><thead><tr><th>Started (UTC)</th><th>Trigger</th><th>Status</th><th>Result</th></tr></thead><tbody id="hist"></tbody></table></div>
+    </section>
+
+    <section data-panel="staff" class="panel" hidden>
+      <h2 style="margin-top:0">Teacher / admin accounts</h2>
+      <p style="color:var(--mute);margin-top:0">These accounts can sign in here (with username or mobile number) to post notices and upload notes.</p>
+      <form id="sform" class="aform">
+        <div class="grid3">
+          <label class="fld"><span>Name</span><input id="sname" required maxlength="60"></label>
+          <label class="fld"><span>Username</span><input id="suser" required maxlength="30" autocomplete="off"></label>
+          <label class="fld"><span>Mobile number (optional)</span><input id="sphone" inputmode="tel" maxlength="16" placeholder="10 digits"></label>
+        </div>
+        <div class="arow"><label class="fld" style="margin:0;flex:1;min-width:200px"><span>Password</span><input id="spw" type="password" required minlength="6" autocomplete="new-password"></label>
+          <button class="btn pri" type="submit">Add account</button></div>
+      </form>
+      <p id="stmsg" style="color:var(--mute)"></p>
+      <div class="tscroll"><table><thead><tr><th>Name</th><th>Username</th><th>Mobile</th><th></th></tr></thead><tbody id="stafflist"></tbody></table></div>
+    </section>
   </div>
 </main>
 <script src="/static/admin.js"></script>

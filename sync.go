@@ -65,48 +65,73 @@ func (s *Syncer) run(trigger string) {
 		l.Status, l.Files, l.Folders = "ok", files, folders
 		l.Message = fmt.Sprintf("%d files, %d folders", files, folders)
 		log.Printf("sync (%s) ok: %s", trigger, l.Message)
-		s.cache.Prune(s.db.allFileIDs())
+		if ids, err := s.db.allFileIDs(); err == nil {
+			s.cache.Prune(ids)
+		}
 	}
 	s.db.logSync(l)
 }
 
-type walkItem struct{ id, parent, path string }
+type walkItem struct {
+	id, parent string
+	segs       []string
+}
 
 func (s *Syncer) walk(ctx context.Context) (files, folders int, err error) {
-	if s.src == nil {
+	src := s.source()
+	if src == nil {
 		return 0, 0, errNoSource
 	}
 	var nodes []Node
-	seen := map[string]bool{s.src.RootID(): true}
-	queue := []walkItem{{s.src.RootID(), "root", ""}}
+	seen := map[string]bool{src.RootID(): true}
+	queue := []walkItem{{src.RootID(), "root", nil}}
 	for len(queue) > 0 {
 		it := queue[0]
 		queue = queue[1:]
-		items, err := s.src.List(ctx, it.id)
+		items, err := src.List(ctx, it.id)
 		if err != nil {
 			return 0, 0, err
 		}
 		for _, r := range items {
-			if seen[r.ID] {
+			if r.ID == "" || r.ID == "." || r.ID == ".." || strings.ContainsAny(r.ID, "/\\") || seen[r.ID] {
 				continue
 			}
 			seen[r.ID] = true
 			name := cleanName(r.Name)
-			n := Node{ID: r.ID, ParentID: it.parent, Name: name, IsFolder: r.IsFolder, Size: r.Size, Modified: r.Modified, Path: it.path}
+			path := strings.Join(it.segs, " / ")
+			n := Node{ID: r.ID, ParentID: it.parent, Name: name, IsFolder: r.IsFolder, Size: r.Size, Modified: r.Modified, Path: path}
 			if r.IsFolder {
 				folders++
-				child := name
-				if it.path != "" {
-					child = it.path + " / " + name
-				}
+				child := append(append([]string{}, it.segs...), name)
+				n.Class, n.Subject = classSubject(child)
 				queue = append(queue, walkItem{r.ID, r.ID, child})
 			} else {
 				files++
-				n.Material = detectMaterial(name, it.path)
+				n.Material = detectMaterial(name, path)
+				n.Class, n.Subject = classSubject(it.segs)
 			}
 			nodes = append(nodes, n)
 			if len(nodes) > 300000 {
 				return 0, 0, errors.New("library too large")
+			}
+		}
+	}
+	// Files sitting in e.g. "Past Papers" have no subject folder: pick a known subject named in the file name.
+	subjects := map[string]bool{}
+	for _, n := range nodes {
+		if n.Subject != "" {
+			subjects[n.Subject] = true
+		}
+	}
+	for i, n := range nodes {
+		if n.IsFolder || n.Subject != "" {
+			continue
+		}
+		low := strings.ToLower(n.Name)
+		for sub := range subjects {
+			if strings.Contains(low, strings.ToLower(sub)) {
+				nodes[i].Subject = sub
+				break
 			}
 		}
 	}
@@ -131,8 +156,12 @@ func cacheKey(n Node) string {
 }
 
 func (c *Cache) Path(ctx context.Context, n Node) (string, error) {
-	if c.src == nil {
+	src := c.source()
+	if src == nil {
 		return "", errNoSource
+	}
+	if n.ID == "" || n.ID == "." || n.ID == ".." || strings.ContainsAny(n.ID, "/\\.*?[]") {
+		return "", errors.New("invalid file id")
 	}
 	p := filepath.Join(c.dir, cacheKey(n))
 	if _, err := os.Stat(p); err == nil {
@@ -149,7 +178,7 @@ func (c *Cache) Path(ctx context.Context, n Node) (string, error) {
 		return "", err
 	}
 	defer os.Remove(tmp.Name())
-	if err := c.src.Fetch(ctx, n.ID, tmp); err != nil {
+	if err := src.Fetch(ctx, n.ID, tmp); err != nil {
 		tmp.Close()
 		return "", err
 	}
@@ -181,9 +210,25 @@ func validPDF(path string) bool {
 func (c *Cache) Prune(valid map[string]bool) {
 	entries, _ := os.ReadDir(c.dir)
 	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".pdf") {
+			continue
+		}
 		id, _, ok := strings.Cut(e.Name(), ".")
 		if ok && !valid[id] {
 			os.Remove(filepath.Join(c.dir, e.Name()))
 		}
 	}
+}
+
+// The source can be swapped at runtime (when an admin connects Google Drive).
+var srcMu sync.RWMutex
+
+func (s *Syncer) source() Source  { srcMu.RLock(); defer srcMu.RUnlock(); return s.src }
+func (c *Cache) source() Source   { srcMu.RLock(); defer srcMu.RUnlock(); return c.src }
+func (s *Syncer) hasSource() bool { return s.source() != nil }
+
+func (a *App) setSource(src Source) {
+	srcMu.Lock()
+	defer srcMu.Unlock()
+	a.syncer.src, a.cache.src = src, src
 }

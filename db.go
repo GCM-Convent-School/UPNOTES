@@ -18,6 +18,8 @@ type Node struct {
 	Modified  string `json:"modified"`
 	Material  string `json:"material"`
 	Path      string `json:"path"`
+	Class     string `json:"class"`
+	Subject   string `json:"subject"`
 	Views     int    `json:"views"`
 	Downloads int    `json:"downloads"`
 	Children  int    `json:"children"`
@@ -50,6 +52,8 @@ CREATE TABLE IF NOT EXISTS nodes(
   modified TEXT NOT NULL DEFAULT '',
   material TEXT NOT NULL DEFAULT '',
   path TEXT NOT NULL DEFAULT '',
+  class_name TEXT NOT NULL DEFAULT '',
+  subject TEXT NOT NULL DEFAULT '',
   views INTEGER NOT NULL DEFAULT 0,
   downloads INTEGER NOT NULL DEFAULT 0,
   seen INTEGER NOT NULL DEFAULT 0
@@ -68,13 +72,19 @@ func openDB(path string) (*DB, error) {
 		return nil, err
 	}
 	d.SetMaxOpenConns(4)
-	if _, err := d.Exec(schema); err != nil {
+	if _, err := d.Exec(schema + accountsSchema); err != nil {
+		d.Close()
 		return nil, err
 	}
-	return &DB{d}, nil
+	db := &DB{d}
+	if err := db.migrate(); err != nil || db.migrateAccounts() != nil {
+		d.Close()
+		return nil, err
+	}
+	return db, nil
 }
 
-const nodeCols = `n.id,n.parent_id,n.name,n.is_folder,n.size,n.modified,n.material,n.path,n.views,n.downloads,
+const nodeCols = `n.id,n.parent_id,n.name,n.is_folder,n.size,n.modified,n.material,n.path,n.class_name,n.subject,n.views,n.downloads,
  (SELECT COUNT(*) FROM nodes c WHERE c.parent_id=n.id)`
 
 type scanner interface{ Scan(...any) error }
@@ -82,7 +92,7 @@ type scanner interface{ Scan(...any) error }
 func scanNode(r scanner) (Node, error) {
 	var n Node
 	var f int
-	err := r.Scan(&n.ID, &n.ParentID, &n.Name, &f, &n.Size, &n.Modified, &n.Material, &n.Path, &n.Views, &n.Downloads, &n.Children)
+	err := r.Scan(&n.ID, &n.ParentID, &n.Name, &f, &n.Size, &n.Modified, &n.Material, &n.Path, &n.Class, &n.Subject, &n.Views, &n.Downloads, &n.Children)
 	n.IsFolder = f == 1
 	return n, err
 }
@@ -203,6 +213,30 @@ func (d *DB) recent(limit int) ([]Node, error) {
 	return d.queryNodes(`SELECT `+nodeCols+` FROM nodes n WHERE n.is_folder=0 ORDER BY n.modified DESC,n.name LIMIT ?`, limit)
 }
 
+// recentTopics returns folders (chapters/topics) ordered by their newest file.
+func (d *DB) recentTopics(limit int) ([]Node, error) {
+	return d.queryNodes(`SELECT `+nodeCols+` FROM nodes n
+ JOIN (SELECT parent_id,MAX(modified) m FROM nodes WHERE is_folder=0 GROUP BY parent_id) x ON x.parent_id=n.id
+ WHERE n.is_folder=1 ORDER BY x.m DESC,n.name LIMIT ?`, limit)
+}
+
+// fileIDsIn lists the ids of files directly inside a folder (used for reading progress).
+func (d *DB) fileIDsIn(folder string, limit int) []string {
+	out := []string{}
+	rows, err := d.Query(`SELECT id FROM nodes WHERE parent_id=? AND is_folder=0 LIMIT ?`, folder, limit)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 func (d *DB) byIDs(ids []string) ([]Node, error) {
 	if len(ids) == 0 {
 		return []Node{}, nil
@@ -251,13 +285,14 @@ func (d *DB) applySync(items []Node) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`UPDATE nodes SET seen=0`); err != nil {
+	if _, err := tx.Exec(`UPDATE nodes SET seen=0 WHERE substr(id,1,4)<>'upl_'`); err != nil {
 		return err
 	}
-	st, err := tx.Prepare(`INSERT INTO nodes(id,parent_id,name,is_folder,size,modified,material,path,seen)
- VALUES(?,?,?,?,?,?,?,?,1)
+	st, err := tx.Prepare(`INSERT INTO nodes(id,parent_id,name,is_folder,size,modified,material,path,class_name,subject,seen)
+ VALUES(?,?,?,?,?,?,?,?,?,?,1)
  ON CONFLICT(id) DO UPDATE SET parent_id=excluded.parent_id,name=excluded.name,is_folder=excluded.is_folder,
- size=excluded.size,modified=excluded.modified,material=excluded.material,path=excluded.path,seen=1`)
+ size=excluded.size,modified=excluded.modified,material=excluded.material,path=excluded.path,
+ class_name=excluded.class_name,subject=excluded.subject,seen=1`)
 	if err != nil {
 		return err
 	}
@@ -267,29 +302,40 @@ func (d *DB) applySync(items []Node) error {
 		if n.IsFolder {
 			f = 1
 		}
-		if _, err := st.Exec(n.ID, n.ParentID, n.Name, f, n.Size, n.Modified, n.Material, n.Path); err != nil {
+		if _, err := st.Exec(n.ID, n.ParentID, n.Name, f, n.Size, n.Modified, n.Material, n.Path, n.Class, n.Subject); err != nil {
 			return err
 		}
 	}
-	if _, err := tx.Exec(`DELETE FROM nodes WHERE seen=0`); err != nil {
+	if _, err := tx.Exec(`DELETE FROM nodes WHERE seen=0 AND substr(id,1,4)<>'upl_'`); err != nil {
+		return err
+	}
+	// admin-assigned class/subject/type win over what was detected from the folder names
+	if _, err := tx.Exec(`UPDATE nodes SET
+ class_name=COALESCE((SELECT o.class_name FROM overrides o WHERE o.file_id=nodes.id),class_name),
+ subject=COALESCE((SELECT o.subject FROM overrides o WHERE o.file_id=nodes.id),subject),
+ material=COALESCE((SELECT NULLIF(o.material,'') FROM overrides o WHERE o.file_id=nodes.id),material),
+ name=COALESCE((SELECT NULLIF(o.name,'') FROM overrides o WHERE o.file_id=nodes.id),name)
+ WHERE id IN (SELECT file_id FROM overrides)`); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func (d *DB) allFileIDs() map[string]bool {
+func (d *DB) allFileIDs() (map[string]bool, error) {
 	out := map[string]bool{}
 	rows, err := d.Query(`SELECT id FROM nodes WHERE is_folder=0`)
 	if err != nil {
-		return out
+		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var id string
-		rows.Scan(&id)
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
 		out[id] = true
 	}
-	return out
+	return out, rows.Err()
 }
 
 func (d *DB) logSync(l SyncLog) {
@@ -316,20 +362,55 @@ func (d *DB) syncHistory(limit int) []SyncLog {
 func now() string { return time.Now().UTC().Format(time.RFC3339) }
 
 type ListOpts struct {
-	Q, Type, Folder, Sort string
-	Limit, Offset         int
+	Q, Type, Folder, Class, Subject, Since, Sort string
+	Limit, Offset                                int
 }
 
-// listFiles returns a page of files matching the filters, plus the total match count.
-func (d *DB) listFiles(o ListOpts) ([]Node, int, error) {
+type Facet struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
+type Facets struct {
+	Classes  []Facet `json:"classes"`
+	Subjects []Facet `json:"subjects"`
+	Types    []Facet `json:"types"`
+	Dates    []Facet `json:"dates"`
+}
+
+var dateBuckets = []struct {
+	Key  string
+	Days int
+}{{"week", 7}, {"month", 30}, {"3months", 90}, {"year", 365}}
+
+// dateSince converts a bucket key into an RFC3339 cutoff ("" if unknown).
+func dateSince(key string) string {
+	for _, b := range dateBuckets {
+		if b.Key == key {
+			return time.Now().UTC().AddDate(0, 0, -b.Days).Format(time.RFC3339)
+		}
+	}
+	return ""
+}
+
+// whereFor builds the file filter; dimensions named in skip are left out (used for facet counts).
+func whereFor(o ListOpts, skip ...string) (string, []any) {
+	skipped := map[string]bool{}
+	for _, s := range skip {
+		skipped[s] = true
+	}
 	cond := []string{"n.is_folder=0"}
 	args := []any{}
-	for _, t := range strings.Fields(strings.ToLower(o.Q)) {
+	terms := strings.Fields(strings.ToLower(o.Q))
+	if len(terms) > 8 {
+		terms = terms[:8]
+	}
+	for _, t := range terms {
 		cond = append(cond, `(lower(n.name) LIKE ? ESCAPE '\' OR lower(n.path) LIKE ? ESCAPE '\')`)
 		p := "%" + likeEscape(t) + "%"
 		args = append(args, p, p)
 	}
-	if o.Type != "" {
+	if o.Type != "" && !skipped["type"] {
 		cond = append(cond, "n.material=?")
 		args = append(args, o.Type)
 	}
@@ -337,7 +418,24 @@ func (d *DB) listFiles(o ListOpts) ([]Node, int, error) {
 		cond = append(cond, "n.parent_id=?")
 		args = append(args, o.Folder)
 	}
-	where := strings.Join(cond, " AND ")
+	if o.Class != "" && !skipped["class"] {
+		cond = append(cond, "n.class_name=?")
+		args = append(args, o.Class)
+	}
+	if o.Subject != "" && !skipped["subject"] {
+		cond = append(cond, "n.subject=?")
+		args = append(args, o.Subject)
+	}
+	if o.Since != "" && !skipped["date"] {
+		cond = append(cond, "n.modified>=?")
+		args = append(args, o.Since)
+	}
+	return strings.Join(cond, " AND "), args
+}
+
+// listFiles returns a page of files matching the filters, plus the total match count.
+func (d *DB) listFiles(o ListOpts) ([]Node, int, error) {
+	where, args := whereFor(o)
 	var total int
 	if err := d.QueryRow(`SELECT COUNT(*) FROM nodes n WHERE `+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
@@ -352,4 +450,95 @@ func (d *DB) listFiles(o ListOpts) ([]Node, int, error) {
 	args = append(args, o.Limit, o.Offset)
 	items, err := d.queryNodes(`SELECT `+nodeCols+` FROM nodes n WHERE `+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`, args...)
 	return items, total, err
+}
+
+func (d *DB) facetQuery(col string, where string, args []any) []Facet {
+	out := []Facet{}
+	rows, err := d.Query(`SELECT `+col+`,COUNT(*) FROM nodes n WHERE `+where+` AND `+col+`<>'' GROUP BY `+col, args...)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var f Facet
+		if rows.Scan(&f.Name, &f.Count) == nil {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// facets returns option lists with counts; each list ignores its own filter so users can switch freely.
+func (d *DB) facets(o ListOpts) Facets {
+	var f Facets
+	w, a := whereFor(o, "class", "subject")
+	f.Classes = d.facetQuery("n.class_name", w, a)
+	w, a = whereFor(o, "subject")
+	f.Subjects = d.facetQuery("n.subject", w, a)
+	sort.Slice(f.Classes, func(i, j int) bool { return naturalLess(f.Classes[i].Name, f.Classes[j].Name) })
+	sort.Slice(f.Subjects, func(i, j int) bool { return naturalLess(f.Subjects[i].Name, f.Subjects[j].Name) })
+	w, a = whereFor(o, "type")
+	f.Types = []Facet{}
+	have := map[string]int{}
+	for _, t := range d.facetQuery("n.material", w, a) {
+		have[t.Name] = t.Count
+	}
+	for _, k := range []string{"notes", "papers", "revision", "worksheets"} {
+		f.Types = append(f.Types, Facet{Name: k, Count: have[k]})
+	}
+	w, a = whereFor(o, "date")
+	f.Dates = []Facet{}
+	for _, b := range dateBuckets {
+		var c int
+		args := append(append([]any{}, a...), dateSince(b.Key))
+		d.QueryRow(`SELECT COUNT(*) FROM nodes n WHERE `+w+` AND n.modified>=?`, args...).Scan(&c)
+		f.Dates = append(f.Dates, Facet{Name: b.Key, Count: c})
+	}
+	return f
+}
+
+// migrate adds columns introduced after the first release and fills them from stored paths.
+func (d *DB) migrate() error {
+	rows, err := d.Query(`PRAGMA table_info(nodes)`)
+	if err != nil {
+		return err
+	}
+	have := map[string]bool{}
+	for rows.Next() {
+		var cid, nn, pk int
+		var name, typ string
+		var dflt any
+		if rows.Scan(&cid, &name, &typ, &nn, &dflt, &pk) == nil {
+			have[name] = true
+		}
+	}
+	rows.Close()
+	for _, c := range []string{"class_name", "subject"} {
+		if !have[c] {
+			if _, err := d.Exec(`ALTER TABLE nodes ADD COLUMN ` + c + ` TEXT NOT NULL DEFAULT ''`); err != nil {
+				return err
+			}
+		}
+	}
+	if have["class_name"] {
+		return nil
+	}
+	type row struct{ id, path string }
+	var todo []row
+	r2, err := d.Query(`SELECT id,path FROM nodes WHERE path<>''`)
+	if err != nil {
+		return err
+	}
+	for r2.Next() {
+		var x row
+		if r2.Scan(&x.id, &x.path) == nil {
+			todo = append(todo, x)
+		}
+	}
+	r2.Close()
+	for _, x := range todo {
+		c, s := classSubject(strings.Split(x.path, " / "))
+		d.Exec(`UPDATE nodes SET class_name=?,subject=? WHERE id=?`, c, s, x.id)
+	}
+	return nil
 }

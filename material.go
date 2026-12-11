@@ -1,6 +1,7 @@
 package main
 
 import (
+	"regexp"
 	"strings"
 	"unicode"
 )
@@ -78,4 +79,35 @@ func cleanName(s string) string {
 		}
 		return r
 	}, s)
+}
+
+var (
+	classRe   = regexp.MustCompile(`(?i)^(class|grade|std|standard)\b[\s.\-]*([0-9]+|[ivx]+)\b|^(nursery|lkg|ukg|pre[\s-]?nursery|kg)\b|^[0-9]+(st|nd|rd|th)\b`)
+	chapterRe = regexp.MustCompile(`(?i)^(chapter|ch|unit|lesson|topic|module|part|week)\b`)
+)
+
+// classSubject works out the class and subject from a folder path, e.g.
+// ["Class 10","Science","Chapter 1"] -> ("Class 10","Science").
+func classSubject(segs []string) (class, subject string) {
+	ci := -1
+	for i, s := range segs {
+		if classRe.MatchString(strings.TrimSpace(s)) {
+			ci = i
+			break
+		}
+	}
+	if ci < 0 && len(segs) > 1 {
+		ci = 0
+	}
+	if ci >= 0 {
+		class = strings.TrimSpace(segs[ci])
+	}
+	for i, s := range segs {
+		s = strings.TrimSpace(s)
+		if i == ci || s == "" || chapterRe.MatchString(s) || detectMaterial(s, "") != "notes" {
+			continue
+		}
+		return class, s
+	}
+	return class, ""
 }

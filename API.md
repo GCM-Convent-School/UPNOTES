@@ -24,7 +24,8 @@ If `API_KEYS` is empty the read-only endpoints are open (same data the student s
 | `GET /api/v1/stats` | Totals, counts per material, last sync |
 | `GET /api/v1/material-types` | The four types with counts |
 | `GET /api/v1/folders/{id}` | Open a folder (`root` = top). Returns breadcrumbs, sub-folders, paged files. Params: `type`, `sort`, `page`, `limit` |
-| `GET /api/v1/files` | Search/list files. Params: `q`, `type`, `folder`, `sort` (`name`\|`new`\|`popular`), `page`, `limit` |
+| `GET /api/v1/files` | Search/list files. Params: `q`, `type`, `class`, `subject`, `date` (`week`\|`month`\|`3months`\|`year`), `folder`, `sort` (`name`\|`new`\|`popular`), `page`, `limit` |
+| `GET /api/v1/filters` | Dropdown options with counts: `classes`, `subjects`, `types`, `dates`. Same filter params as `/files`; each list ignores its own filter. Use it to build class/subject/type/date dropdowns |
 | `GET /api/v1/files/{id}` | One item + breadcrumbs |
 | `POST /api/v1/files/{id}/view` | Record a view (use when your app opens a PDF in its own reader) |
 | `GET /api/v1/trending?limit=10` | Most viewed/downloaded |
@@ -52,7 +53,9 @@ const r = await fetch(`${BASE}/api/v1/files?q=chemistry&limit=10`, { headers: { 
 const { data, meta } = await r.json();
 data.forEach(f => console.log(f.title, f.material_label, f.download_url));
 ```
-Item shape: `id, type, name, title, parent_id, path, material, material_label, size_bytes, modified_at, views, downloads, item_count (folders), view_url, download_url`.
+Class and subject are worked out from the Drive folder names (a folder like `Class 10`, then the next folder such as `Science`), so keep that layout.
+
+Item shape: `id, type, name, title, parent_id, path, class, subject, material, material_label, size_bytes, modified_at, views, downloads, item_count (folders), view_url, download_url`.
 
 ## Keep the key safe
 A key embedded in a public website or app can be read by anyone. For browser apps, call the portal from your own backend, or use a key that only unlocks this read-only, student-visible data. Never put `ADMIN_TOKEN` in client code.

@@ -115,6 +115,12 @@
        "null"
       ],
       "description": "Absolute URL that downloads the PDF and counts a download (public)"
+     },
+     "class": {
+      "type": "string"
+     },
+     "subject": {
+      "type": "string"
      }
     }
    },
@@ -399,6 +405,36 @@
       "schema": {
        "type": "integer"
       }
+     },
+     {
+      "name": "class",
+      "in": "query",
+      "description": "Class name exactly as returned by /api/v1/filters, e.g. 'Class 10'",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "subject",
+      "in": "query",
+      "description": "Subject name from /api/v1/filters, e.g. 'Science'",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "date",
+      "in": "query",
+      "description": "Only files modified within this period",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "week",
+        "month",
+        "3months",
+        "year"
+       ]
+      }
      }
     ],
     "responses": {
@@ -653,6 +689,72 @@
     "responses": {
      "200": {
       "description": "application/pdf"
+     }
+    }
+   }
+  },
+  "/api/v1/filters": {
+   "get": {
+    "summary": "Dropdown options with counts (classes, subjects, types, dates)",
+    "description": "Accepts the same q/type/class/subject/date params as /files; each list ignores its own filter.",
+    "parameters": [
+     {
+      "name": "q",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "class",
+      "in": "query",
+      "description": "Class name exactly as returned by /api/v1/filters, e.g. 'Class 10'",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "subject",
+      "in": "query",
+      "description": "Subject name from /api/v1/filters, e.g. 'Science'",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "date",
+      "in": "query",
+      "description": "Only files modified within this period",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "week",
+        "month",
+        "3months",
+        "year"
+       ]
+      }
+     },
+     {
+      "name": "type",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "notes",
+        "papers",
+        "revision",
+        "worksheets"
+       ]
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Facets"
+     },
+     "401": {
+      "description": "Missing/invalid API key"
      }
     }
    }
