@@ -1,24 +1,34 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Admin – UPNOTES</title><meta name="robots" content="noindex">
-<link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/static/style.css"></head>
+<title>Admin – UPNOTES</title><meta name="robots" content="noindex"><meta name="theme-color" content="#001838">
+<link rel="icon" type="image/png" href="/static/crest.png">
+<link rel="preload" href="/static/fonts/poppins-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/style.css"></head>
 <body>
-<header class="top"><a class="brand" href="/"><img src="/favicon.svg" alt="" width="36" height="36"><span><b>UPNOTES</b><small>GCM Convent School · Admin</small></span></a><nav style="margin-left:auto"><a href="/">← Back to portal</a></nav></header>
+<header class="top"><a class="brand" href="/"><img src="/static/crest.png" alt="GCM Convent School crest" width="41" height="40"><span><b>UPNOTES</b><small>GCM Convent School · Admin</small></span></a><nav style="margin-left:auto"><a href="/">← Back to portal</a></nav></header>
 <main>
   <div class="panel" id="login" style="max-width:460px;margin-inline:auto">
     <h2 style="margin-top:0">Admin sign-in</h2>
     <form id="f" class="aform">
-      <div id="byAccount">
-        <label class="fld"><span>Username or mobile number</span><input id="ident" autocomplete="username" required></label>
-        <label class="fld"><span>Password</span><input type="password" id="pw" autocomplete="current-password" required></label>
+      <div id="byOtp">
+        <div id="otpStep1">
+          <label class="fld"><span>Registered mobile number</span><input id="phone" type="tel" inputmode="numeric" autocomplete="tel" placeholder="10-digit number" maxlength="16"></label>
+          <button class="btn pri wide" type="button" id="sendOtp">Send OTP</button>
+        </div>
+        <div id="otpStep2" hidden>
+          <p id="otpNote" class="udest warn" style="margin-top:0"></p>
+          <label class="fld"><span>Enter the OTP</span><input id="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="6-digit code" style="letter-spacing:.3em;font-weight:700"></label>
+          <button class="btn pri wide" type="submit" id="verifyOtp">Verify &amp; sign in</button>
+          <p style="text-align:center;margin:10px 0 0"><a href="#" id="resend" class="link">Send a new code</a> · <a href="#" id="changeNum" class="link">Change number</a></p>
+        </div>
       </div>
       <div id="byToken" hidden>
         <label class="fld"><span>Admin token (<code>ADMIN_TOKEN</code> in the server's <code>.env</code>)</span><input type="password" id="tok" autocomplete="off"></label>
+        <button class="btn pri wide" type="submit">Sign in</button>
       </div>
-      <button class="btn pri wide" type="submit">Sign in</button>
     </form>
     <p id="lerr" class="err"></p>
-    <p style="text-align:center;margin:0"><a href="#" id="swap" style="color:var(--blue);font-weight:700;font-size:14px">Use the admin token instead</a></p>
+    <p style="text-align:center;margin:0"><a href="#" id="swap" class="link">Use the admin token instead</a></p>
   </div>
 
   <div id="dash" hidden>
@@ -44,7 +54,7 @@
           <button class="btn pri" type="submit">Post notice</button>
         </div>
       </form>
-      <p id="nmsg" style="color:var(--mute)"></p>
+      <p id="nmsg"></p>
       <div id="nlist"></div>
     </section>
 
@@ -63,7 +73,7 @@
         </div>
         <label class="fld"><span>Title (optional — uses the file name if empty; only for a single file)</span><input id="utitle" maxlength="120"></label>
         <datalist id="clsList"></datalist><datalist id="subList"></datalist>
-        <div class="arow"><span id="umsg" style="color:var(--mute)"></span><button class="btn pri" type="submit" id="ubtn">Upload</button></div>
+        <div class="arow"><span id="umsg"></span><button class="btn pri" type="submit" id="ubtn">Upload</button></div>
       </form>
       <h3>Uploaded from here</h3>
       <div id="ulist"></div>
@@ -73,8 +83,8 @@
       <h2 style="margin-top:0">Assign class, subject &amp; type</h2>
       <p style="color:var(--mute);margin-top:0">Files from Google Drive are sorted by their folder names. If a file shows no class, or the wrong one, set it here — your choice is kept on every future sync.</p>
       <div class="arow" style="margin-bottom:10px">
-        <input id="lq" placeholder="Search by file name" style="flex:1;min-width:180px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;font:inherit">
-        <select id="lf" style="padding:9px 12px;border:1px solid var(--line);border-radius:10px;font:inherit;background:#fff"><option value="">All files</option><option value="unassigned">Needs class or subject</option></select>
+        <input id="lq" placeholder="Search by file name" style="flex:1;min-width:180px;padding:9px 12px;border:1px solid var(--line);border-radius:var(--r-sm);font:inherit">
+        <select id="lf" style="padding:9px 12px;border:1px solid var(--line);border-radius:var(--r-sm);font:inherit;background:var(--white)"><option value="">All files</option><option value="unassigned">Needs class or subject</option></select>
       </div>
       <p id="lcount" style="color:var(--mute);margin:0 0 6px"></p>
       <div id="llist"></div>
@@ -85,7 +95,7 @@
       <h2 style="margin-top:0">Students</h2>
       <p style="color:var(--mute);margin-top:0">Students create their own accounts. Reset a password if someone forgets it.</p>
       <div class="tscroll"><table><thead><tr><th>Name</th><th>Username</th><th>Class</th><th>Read</th><th>Last seen (UTC)</th><th></th></tr></thead><tbody id="studs"></tbody></table></div>
-      <p id="smsg" style="color:var(--mute)"></p>
+      <p id="smsg"></p>
     </section>
 
     <section data-panel="sync" class="panel" hidden>
@@ -109,7 +119,7 @@
       <form id="gform" class="aform" hidden>
         <div class="arow"><label class="fld" style="margin:0;flex:1;min-width:220px"><span>Gmail address</span><input id="gmail" type="email" placeholder="teacher@gmail.com" maxlength="120" required autocomplete="email"></label>
           <button class="btn pri" type="submit">Connect Google Drive</button></div>
-        <p style="margin:8px 0 0"><a href="#" id="gchange" style="color:var(--blue);font-weight:700;font-size:14px">Use a different Google Client ID</a></p>
+        <p style="margin:8px 0 0"><a href="#" id="gchange" class="link">Use a different Google Client ID</a></p>
       </form>
       <div id="gconn" hidden>
         <p>✅ Connected as <b id="gemail"></b><span id="gfoldline"></span></p>
@@ -119,14 +129,14 @@
           <div class="arow"><button class="btn" data-root="root">My Drive</button><button class="btn" data-root="shared">Shared with me</button></div>
           <div id="gcrumb" class="gcrumb"></div>
           <div id="glist"></div>
-          <form id="glink" class="arow" style="margin-top:10px"><input id="gurl" placeholder="…or paste a folder link" style="flex:1;min-width:200px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;font:inherit"><button class="btn pri" type="submit">Use this link</button></form>
+          <form id="glink" class="arow" style="margin-top:10px"><input id="gurl" placeholder="…or paste a folder link" style="flex:1;min-width:200px;padding:9px 12px;border:1px solid var(--line);border-radius:var(--r-sm);font:inherit"><button class="btn pri" type="submit">Use this link</button></form>
         </div>
       </div>
       <hr style="border:0;border-top:1px solid var(--line);margin:20px 0">
       <h3 style="margin-top:0">Sync</h3>
       <p id="info"></p>
       <button class="btn pri" id="sync">🔄 Sync now</button>
-      <p id="msg" style="color:var(--mute)"></p>
+      <p id="msg"></p>
       <h3>Recent syncs</h3>
       <div class="tscroll"><table><thead><tr><th>Started (UTC)</th><th>Trigger</th><th>Status</th><th>Result</th></tr></thead><tbody id="hist"></tbody></table></div>
     </section>
@@ -143,10 +153,11 @@
         <div class="arow"><label class="fld" style="margin:0;flex:1;min-width:200px"><span>Password</span><input id="spw" type="password" required minlength="6" autocomplete="new-password"></label>
           <button class="btn pri" type="submit">Add account</button></div>
       </form>
-      <p id="stmsg" style="color:var(--mute)"></p>
+      <p id="stmsg"></p>
       <div class="tscroll"><table><thead><tr><th>Name</th><th>Username</th><th>Mobile</th><th></th></tr></thead><tbody id="stafflist"></tbody></table></div>
     </section>
   </div>
 </main>
+<footer class="foot"><span>GCM Convent School, Kadial (Dirba) &middot; CBSE English Medium School</span><span class="foot-tag">Learning Together, Working Together.</span><a href="https://www.gcmconventschool.in/" target="_blank" rel="noopener">gcmconventschool.in</a></footer>
 <script src="/static/admin.js"></script>
 </body></html>

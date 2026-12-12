@@ -263,6 +263,10 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 		jerr(w, 401, "wrong username or password")
 		return
 	}
+	if u.Role == "admin" { // admins use a mobile OTP, never a password
+		jerr(w, 403, "Admin accounts sign in with a mobile OTP on the admin page (/admin).")
+		return
+	}
 	tok, exp, err := a.db.newSession(u.ID)
 	if err != nil {
 		jerr(w, 500, "could not sign in")

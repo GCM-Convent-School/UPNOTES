@@ -149,7 +149,7 @@ function authDialog(mode) {
       if (res.user && res.user.role === 'admin') { location.href = '/admin'; return; } // admins go straight to the admin panel
       closeM(); await loadMe(); progressDirty = true; route(true);
       toast(`Welcome, ${ME ? ME.name.split(' ')[0] : ''}!`);
-    } catch (x) { err.textContent = x.message; btn.disabled = false; }
+    } catch (x) { err.textContent = '⚠ ' + x.message; btn.disabled = false; }
   });
 }
 function passwordDialog() {
@@ -162,8 +162,8 @@ function passwordDialog() {
   form.addEventListener('submit', async e => {
     e.preventDefault(); err.textContent = '';
     const fd = Object.fromEntries(new FormData(form));
-    try { await api('/api/auth/password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ old: fd.old, new: fd.new }) }); closeM(); toast('Password updated'); }
-    catch (x) { err.textContent = x.message; }
+    try { await api('/api/auth/password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ old: fd.old, new: fd.new }) }); closeM(); toast('✓ Password updated'); }
+    catch (x) { err.textContent = '⚠ ' + x.message; }
   });
 }
 async function logout() {
@@ -473,7 +473,7 @@ async function pageSaved(rid) {
   app.replaceChildren(h('h2', { class: 'sec', style: 'margin-top:0' }, '★ Your saved study list'),
     h('p', { style: 'color:var(--mute);margin-top:-4px' }, 'Your saved list stays on this device.'),
     list.length ? items(list, true) : empty('⭐', 'Nothing saved yet. Tap the star on any chapter or file to keep it here.'));
-  document.title = 'Saved · Study Portal';
+  document.title = 'Saved · UPNOTES';
 }
 
 async function route(force) {
@@ -572,7 +572,7 @@ async function openReader(id) {
     const info = await api('/api/files/' + eid);
     if (R !== st) return;
     if (info.node.is_folder) { location.hash = '#/'; return; }
-    title.textContent = niceName(info.node); document.title = niceName(info.node) + ' · Study Portal';
+    title.textContent = niceName(info.node); document.title = niceName(info.node) + ' · UPNOTES';
     if (typeof pdfjsLib === 'undefined') throw new Error('PDF viewer failed to load');
     pdfjsLib.GlobalWorkerOptions.workerSrc = '/static/vendor/pdf.worker.min.js';
     st.pdf = await pdfjsLib.getDocument({ url: `/files/${eid}/view`, isEvalSupported: false }).promise;

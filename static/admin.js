@@ -12,7 +12,7 @@ async function call(path, method, payload, form) {
   if (!r.ok) throw Object.assign(new Error(data.error || r.statusText), { status: r.status });
   return data;
 }
-const showLogin = msg => { $('#dash').hidden = true; $('#login').hidden = false; $('#lerr').textContent = msg || ''; clearTimeout(timer); };
+const showLogin = msg => { $('#dash').hidden = true; $('#login').hidden = false; $('#lerr').textContent = msg ? (msg.startsWith('⚠') ? msg : '⚠ ' + msg) : ''; clearTimeout(timer); };
 
 async function start() {
   try {
@@ -46,14 +46,28 @@ async function refresh() {
   } catch (e) { if (e.status === 401) showLogin('Your session ended — please sign in again.'); }
 }
 
-/* ----- login ----- */
+/* ----- login (mobile OTP, or the server admin token) ----- */
+const post = (path, payload) => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+  .then(async r => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'request failed'); return d; });
 $('#swap').onclick = e => {
-  e.preventDefault();
+  e.preventDefault(); $('#lerr').textContent = '';
   const t = $('#byToken').hidden;
-  $('#byToken').hidden = !t; $('#byAccount').hidden = t;
-  $('#ident').required = $('#pw').required = !t; $('#tok').required = t;
-  $('#swap').textContent = t ? 'Use my username / mobile number instead' : 'Use the admin token instead';
+  $('#byToken').hidden = !t; $('#byOtp').hidden = t; $('#tok').required = t;
+  $('#swap').textContent = t ? 'Use my mobile number (OTP) instead' : 'Use the admin token instead';
 };
+async function sendOtp(e) {
+  if (e) e.preventDefault(); $('#lerr').textContent = '';
+  try {
+    const d = await post('/api/auth/admin-otp/request', { phone: $('#phone').value });
+    $('#otpStep1').hidden = true; $('#otpStep2').hidden = false; $('#otp').value = ''; $('#otp').focus();
+    $('#otpNote').textContent = d.mode === 'dummy'
+      ? 'SMS is not connected yet, so no text is sent. Enter the dummy OTP set by the server owner. It works for ' + d.expires_minutes + ' minutes.'
+      : 'We sent a code to your mobile number. It works for ' + d.expires_minutes + ' minutes.';
+  } catch (x) { $('#lerr').textContent = '⚠ ' + x.message; }
+}
+$('#sendOtp').onclick = sendOtp; $('#resend').onclick = sendOtp;
+$('#phone').addEventListener('keydown', e => { if (e.key === 'Enter') sendOtp(e); });
+$('#changeNum').onclick = e => { e.preventDefault(); $('#otpStep2').hidden = true; $('#otpStep1').hidden = false; $('#lerr').textContent = ''; };
 $('#f').addEventListener('submit', async e => {
   e.preventDefault(); $('#lerr').textContent = '';
   try {
@@ -61,18 +75,12 @@ $('#f').addEventListener('submit', async e => {
       token = $('#tok').value; sessionStorage.setItem('gcm_admin', token);
     } else {
       token = ''; sessionStorage.removeItem('gcm_admin');
-      const r = await fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: $('#ident').value, password: $('#pw').value }) });
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(d.error || 'sign-in failed');
-      if (d.user.role !== 'admin') {
-        await fetch('/api/auth/logout', { method: 'POST' });
-        throw new Error('This account is not an admin account.');
-      }
+      await post('/api/auth/admin-otp/verify', { phone: $('#phone').value, code: $('#otp').value });
     }
-    $('#pw').value = ''; $('#tok').value = '';
+    $('#otp').value = ''; $('#tok').value = '';
     await start();
-    if ($('#dash').hidden && !$('#lerr').textContent) $('#lerr').textContent = 'Invalid admin token.';
-  } catch (x) { $('#lerr').textContent = x.message; }
+    if ($('#dash').hidden && !$('#lerr').textContent) $('#lerr').textContent = '⚠ Invalid admin token.';
+  } catch (x) { $('#lerr').textContent = '⚠ ' + x.message; }
 });
 $('#out').onclick = async () => {
   sessionStorage.removeItem('gcm_admin'); token = '';
@@ -102,11 +110,11 @@ async function loadNotices() {
   } catch {}
 }
 $('#nform').addEventListener('submit', async e => {
-  e.preventDefault(); $('#nmsg').textContent = '';
+  e.preventDefault(); $('#nmsg').className = ''; $('#nmsg').textContent = '';
   try {
     await call('/api/admin/notices', 'POST', { title: $('#ntitle').value, body: $('#nbody').value, pinned: $('#npin').checked, expires: $('#nexp').value });
-    e.target.reset(); $('#nmsg').textContent = 'Notice posted.'; loadNotices();
-  } catch (x) { $('#nmsg').textContent = x.message; }
+    e.target.reset(); $('#nmsg').className = 'ok'; $('#nmsg').textContent = '✓ Notice posted.'; loadNotices();
+  } catch (x) { $('#nmsg').className = 'err'; $('#nmsg').textContent = '⚠ ' + x.message; }
 });
 
 /* ----- uploads ----- */
@@ -123,7 +131,7 @@ async function loadUploads() {
         el('button', { className: 'btn', onclick: async () => {
           const nn = prompt('New file name:', u.name.replace(/\.pdf$/i, '')); if (nn === null || !nn.trim()) return;
           try { const r = await call('/api/admin/library/' + u.id, 'PUT', { class: u.class, subject: u.subject, type: u.type, name: nn });
-            $('#umsg').textContent = r.renamed_in_drive ? '✓ Renamed (in Google Drive too).' : '✓ Renamed.'; loadUploads(); }
+            $('#umsg').className = 'ok'; $('#umsg').textContent = r.renamed_in_drive ? '✓ Renamed (in Google Drive too).' : '✓ Renamed.'; loadUploads(); }
           catch (x) { alert(x.message); } } }, '✏️ Rename'),
         el('button', { className: 'btn', onclick: async () => { if (confirm(`Delete "${u.name}"? Students will no longer see it.` + (u.drive ? ' The file is moved to the Google Drive trash.' : ''))) { await call('/api/admin/uploads/' + u.id, 'DELETE'); loadUploads(); } } }, 'Delete')));
     }
@@ -140,12 +148,13 @@ $('#uform').addEventListener('submit', async e => {
   const fd = new FormData();
   for (const f of files) fd.append('file', f);
   fd.append('class', $('#ucls').value); fd.append('subject', $('#usub').value); fd.append('type', $('#utype').value); fd.append('title', $('#utitle').value);
-  $('#ubtn').disabled = true; $('#umsg').textContent = 'Uploading…';
+  $('#ubtn').disabled = true; $('#umsg').className = ''; $('#umsg').textContent = 'Uploading…';
   try {
     const r = await call('/api/admin/uploads', 'POST', null, fd);
+    $('#umsg').className = 'ok';
     $('#umsg').textContent = `✓ ${r.count} file${r.count === 1 ? '' : 's'} uploaded` + (r.where === 'drive' ? ' to Google Drive (' + $('#ucls').value.trim() + ' › ' + $('#usub').value.trim() + ').' : ' (saved in the portal).');
     $('#ufile').value = ''; $('#utitle').value = ''; loadUploads();
-  } catch (x) { $('#umsg').textContent = x.message; }
+  } catch (x) { $('#umsg').className = 'err'; $('#umsg').textContent = '⚠ ' + x.message; }
   $('#ubtn').disabled = false;
 });
 
@@ -172,8 +181,8 @@ function libRow(f) {
   const save = el('button', { className: 'btn pri', onclick: async () => {
     save.disabled = true;
     try { const r = await call('/api/admin/library/' + f.id, 'PUT', { class: cls.value, subject: sub.value, type: typ.value, name: nm.value });
-      msg.textContent = r.renamed_in_drive ? '✓ saved · renamed in Google Drive too' : '✓ saved'; msg.style.color = '#059669'; }
-    catch (x) { msg.textContent = x.message; msg.style.color = '#dc2626'; }
+      msg.textContent = r.renamed_in_drive ? '✓ saved · renamed in Google Drive too' : '✓ saved'; msg.className = 'ok'; msg.style.color = ''; }
+    catch (x) { msg.textContent = '⚠ ' + x.message; msg.className = 'err'; msg.style.color = ''; }
     save.disabled = false;
   } }, 'Save');
   return el('div', { className: 'librow' }, el('div', { className: 'ntxt' }, nm, msg),
@@ -193,7 +202,7 @@ async function loadStudents() {
       tb.append(el('tr', {}, el('td', {}, u.name), el('td', {}, u.username), el('td', {}, u.class || '–'), el('td', {}, String(u.completed)),
         el('td', {}, (u.last_seen || '–').replace('T', ' ').replace('Z', '')),
         el('td', {},
-          el('button', { className: 'btn', onclick: async () => { if (!confirm(`Reset password for ${u.name}?`)) return; const r = await call(`/api/admin/students/${u.id}/reset`, 'POST'); $('#smsg').textContent = `New password for ${u.username}: ${r.password}  (share it with the student privately)`; } }, 'Reset password'), ' ',
+          el('button', { className: 'btn', onclick: async () => { if (!confirm(`Reset password for ${u.name}?`)) return; const r = await call(`/api/admin/students/${u.id}/reset`, 'POST'); $('#smsg').className = 'ok'; $('#smsg').textContent = `✓ New password for ${u.username}: ${r.password}  (share it with the student privately)`; } }, 'Reset password'), ' ',
           el('button', { className: 'btn', onclick: async () => { if (confirm(`Delete ${u.name} and their progress?`)) { await call('/api/admin/students/' + u.id, 'DELETE'); loadStudents(); } } }, 'Delete'))));
     }
   } catch {}
@@ -201,8 +210,8 @@ async function loadStudents() {
 
 /* ----- sync ----- */
 $('#sync').onclick = async () => {
-  $('#msg').textContent = '';
-  try { await call('/api/admin/sync', 'POST'); $('#msg').textContent = 'Sync started.'; } catch (e) { $('#msg').textContent = e.message; }
+  $('#msg').className = ''; $('#msg').textContent = '';
+  try { await call('/api/admin/sync', 'POST'); $('#msg').className = 'ok'; $('#msg').textContent = '✓ Sync started.'; } catch (e) { $('#msg').className = 'err'; $('#msg').textContent = '⚠ ' + e.message; }
   refresh();
 };
 
@@ -218,17 +227,22 @@ async function loadStaff() {
   } catch {}
 }
 $('#sform').addEventListener('submit', async e => {
-  e.preventDefault(); $('#stmsg').textContent = '';
+  e.preventDefault(); $('#stmsg').className = ''; $('#stmsg').textContent = '';
   try {
     await call('/api/admin/staff', 'POST', { name: $('#sname').value, username: $('#suser').value, phone: $('#sphone').value, password: $('#spw').value });
-    e.target.reset(); $('#stmsg').textContent = 'Account created.'; loadStaff();
-  } catch (x) { $('#stmsg').textContent = x.message; }
+    e.target.reset(); $('#stmsg').className = 'ok'; $('#stmsg').textContent = '✓ Account created.'; loadStaff();
+  } catch (x) { $('#stmsg').className = 'err'; $('#stmsg').textContent = '⚠ ' + x.message; }
 });
 
 
 /* ----- Google Drive (sign in with Gmail) ----- */
 let gstack = [];
-const gmsg = (t, ok) => { const m = $('#gmsg'); m.textContent = t || ''; m.style.color = ok ? '#059669' : '#dc2626'; m.style.fontWeight = '700'; };
+const gmsg = (t, ok) => {
+  const m = $('#gmsg');
+  m.textContent = t ? (ok ? (t.startsWith('✓') ? t : '✓ ' + t) : (t.startsWith('⚠') ? t : '⚠ ' + t)) : '';
+  m.className = t ? (ok ? 'ok' : 'err') : '';
+  m.style.color = '';
+};
 async function loadGoogle() {
   try {
     const g = await call('/api/admin/google');
@@ -263,7 +277,7 @@ async function gload(parent) {
         el('button', { className: 'btn', onclick: () => { gstack.push({ id: f.id, name: f.name }); gload(f.id); } }, 'Open'),
         el('button', { className: 'btn pri', onclick: () => gchoose(f.id) }, 'Use')));
     }
-  } catch (x) { $('#glist').replaceChildren(el('p', { className: 'err' }, x.message)); }
+  } catch (x) { $('#glist').replaceChildren(el('p', { className: 'err' }, '⚠ ' + x.message)); }
 }
 function openPicker(root) {
   $('#gpicker').hidden = false;
