@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>UPNOTES · GCM Convent School</title>
+<meta name="theme-color" content="#e9eef6">
 <meta name="description" content="Study material, notes and past papers for GCM Convent School, Dirba students.">
 <meta name="theme-color" content="#001838">
 <link rel="icon" type="image/png" href="/static/crest.png">
@@ -11,6 +12,7 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body class="app">
+<a class="skip" href="#app">Skip to content</a>
 <div class="shell">
   <aside class="side" id="side" aria-label="Main menu">
     <a class="brand" href="#/"><img src="/static/crest.png" alt="GCM Convent School crest" width="41" height="40"><span><b>UPNOTES</b><small>GCM Convent School</small></span></a>
@@ -32,17 +34,18 @@
       <button class="burger" id="burger" aria-label="Open menu" aria-controls="side" aria-expanded="false">&#9776;</button>
       <form class="searchbox" id="searchForm" role="search">
         <span aria-hidden="true">&#128269;</span>
-        <input id="q" type="search" placeholder="Search notes, chapters, past papers…" autocomplete="off" aria-label="Search">
+        <input id="q" type="search" enterkeyhint="search" placeholder="Search notes, chapters, past papers…" autocomplete="off" aria-label="Search">
       </form>
       <a class="pill-link" href="#/saved">&#11088; Saved</a>
       <div class="acct" id="acct"></div>
     </header>
-    <main id="app" aria-live="polite"></main>
+    <main id="app" tabindex="-1"></main>
+    <div id="sr" class="sr" role="status" aria-live="polite"></div>
     <footer class="foot"><span>GCM Convent School, Kadial (Dirba) &middot; CBSE English Medium School</span><span class="foot-tag">Learning Together, Working Together.</span><a href="https://www.gcmconventschool.in/" target="_blank" rel="noopener">gcmconventschool.in</a></footer>
   </div>
 </div>
 <div id="reader" class="reader" hidden></div>
-<div id="toast" class="toast" hidden></div>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <script src="/static/vendor/pdf.min.js"></script>
 <script src="/static/app.js"></script>
 </body>
