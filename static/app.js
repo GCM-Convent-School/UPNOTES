@@ -41,6 +41,7 @@ function savedIds() {
   } catch { return []; }
 }
 function isSaved(id) { return savedIds().includes(id); }
+const starLabel = (on, name) => (on ? 'Remove from saved list' : 'Save for later') + (name ? ': ' + name : '');
 function toggleSaved(id) {
   let l = savedIds();
   const on = !l.includes(id);
@@ -48,7 +49,7 @@ function toggleSaved(id) {
   localStorage.setItem('gcm_saved', JSON.stringify(l.slice(0, 200)));
   updateSavedCount();
   document.querySelectorAll('[data-star-id]').forEach(b => {
-    if (b.dataset.starId === id) { b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
+    if (b.dataset.starId === id) { b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); b.title = starLabel(on); b.setAttribute('aria-label', starLabel(on, b.dataset.starName)); }
   });
   if (R && lastBase && lastBase.startsWith('#/saved')) lastBase = null;
   toast(on ? 'Saved to your study list' : 'Removed from your study list');
@@ -56,8 +57,8 @@ function toggleSaved(id) {
 }
 function updateSavedCount() { $('#savedCount').textContent = savedIds().length; }
 function starBtn(n, cls) {
-  const b = h('button', { class: 'star ' + (cls || ''), 'data-star-id': n.id, title: 'Save for later', 'aria-label': 'Save for later' }, '★');
-  const sync = () => { const on = isSaved(n.id); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); };
+  const b = h('button', { class: 'star ' + (cls || ''), type: 'button', 'data-star-id': n.id, 'data-star-name': n.name ? niceName(n) : '' }, '★');
+  const sync = () => { const on = isSaved(n.id); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); b.title = starLabel(on); b.setAttribute('aria-label', starLabel(on, b.dataset.starName)); };
   sync();
   b.addEventListener('click', e => {
     e.stopPropagation();
@@ -66,6 +67,7 @@ function starBtn(n, cls) {
   });
   return b;
 }
+function announce(msg) { const r = $('#sr'); if (r) { r.textContent = ''; setTimeout(() => { r.textContent = msg; }, 60); } }
 let toastTimer;
 function toast(msg) {
   const t = $('#toast'); t.textContent = msg; t.hidden = false;
@@ -114,11 +116,21 @@ function updateSideProg() {
 
 /* ---------- sign in / account ---------- */
 function modal(title, body) {
-  const close = () => { ov.remove(); document.removeEventListener('keydown', onKey); };
-  const onKey = e => { if (e.key === 'Escape') close(); };
+  const opener = document.activeElement;
+  const close = () => { ov.remove(); document.removeEventListener('keydown', onKey); if (opener && opener.focus && document.contains(opener)) opener.focus(); };
+  const onKey = e => {
+    if (e.key === 'Escape') { close(); return; }
+    if (e.key !== 'Tab') return;
+    const f = [...ov.querySelectorAll('button,input,a[href],select,textarea')].filter(x => !x.disabled && x.offsetParent);
+    if (!f.length) return;
+    const first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    else if (!ov.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+  };
   const ov = h('div', { class: 'modal-ov', onclick: e => { if (e.target === ov) close(); } },
     h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
-      h('button', { class: 'modal-x', 'aria-label': 'Close', onclick: close }, '✕'), body));
+      h('button', { class: 'modal-x', type: 'button', 'aria-label': 'Close', onclick: close }, '✕'), body));
   document.addEventListener('keydown', onKey);
   document.body.append(ov);
   const f = ov.querySelector('input'); if (f) f.focus();
@@ -127,7 +139,16 @@ function modal(title, body) {
 function authDialog(mode) {
   const reg = mode === 'register';
   const err = h('p', { class: 'form-err', role: 'alert' });
-  const field = (label, name, type, extra) => h('label', { class: 'fld' }, h('span', null, label), h('input', { name, type: type || 'text', required: !extra || !extra.optional, autocomplete: (extra && extra.ac) || 'off', maxlength: 100, placeholder: (extra && extra.ph) || '' }));
+  const field = (label, name, type, extra) => {
+    const input = h('input', { name, type: type || 'text', required: !extra || !extra.optional, autocomplete: (extra && extra.ac) || 'off', maxlength: 100, placeholder: (extra && extra.ph) || '',
+      autocapitalize: name === 'username' ? 'none' : null, spellcheck: name === 'username' || type === 'password' ? 'false' : null, minlength: reg && type === 'password' ? 6 : null });
+    if (type !== 'password') return h('label', { class: 'fld' }, h('span', null, label), input);
+    const tog = h('button', { class: 'pw-toggle', type: 'button', 'aria-label': 'Show password', 'aria-pressed': 'false', onclick: () => {
+      const show = input.type === 'password'; input.type = show ? 'text' : 'password';
+      tog.textContent = show ? 'Hide' : 'Show'; tog.setAttribute('aria-pressed', String(show)); tog.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    } }, 'Show');
+    return h('label', { class: 'fld' }, h('span', null, label), h('div', { class: 'pw-wrap' }, input, tog));
+  };
   const form = h('form', { class: 'auth' },
     h('h2', null, reg ? 'Create your account' : 'Welcome back'),
     h('p', { class: 'sub' }, reg ? 'Your reading progress is saved to your account, on any device.' : 'Students and teachers/admins sign in here.'),
@@ -143,13 +164,13 @@ function authDialog(mode) {
   form.addEventListener('submit', async e => {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(form));
-    const btn = form.querySelector('button[type=submit]'); btn.disabled = true; err.textContent = '';
+    const btn = form.querySelector('button[type=submit]'); const btnTxt = btn.textContent; btn.disabled = true; btn.textContent = reg ? 'Creating account…' : 'Signing in…'; err.textContent = '';
     try {
       const res = await api('/api/auth/' + (reg ? 'register' : 'login'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fd) });
       if (res.user && res.user.role === 'admin') { location.href = '/admin'; return; } // admins go straight to the admin panel
       closeM(); await loadMe(); progressDirty = true; route(true);
       toast(`Welcome, ${ME ? ME.name.split(' ')[0] : ''}!`);
-    } catch (x) { err.textContent = x.message; btn.disabled = false; }
+    } catch (x) { err.textContent = x.message; btn.disabled = false; btn.textContent = btnTxt; }
   });
 }
 function passwordDialog() {
@@ -179,11 +200,13 @@ function renderAccount() {
     ME.role === 'admin' ? h('a', { class: 'mi', href: '/admin' }, '🛠 Admin panel') : null,
     h('button', { onclick: () => { menu.hidden = true; passwordDialog(); } }, '🔑 Change password'),
     h('button', { onclick: () => { menu.hidden = true; logout(); } }, '↩ Sign out'));
-  const btn = h('button', { class: 'pill-btn', 'aria-haspopup': 'true', onclick: e => { e.stopPropagation(); menu.hidden = !menu.hidden; } },
+  const btn = h('button', { class: 'pill-btn', type: 'button', 'aria-haspopup': 'true', 'aria-expanded': 'false', 'aria-label': 'Account menu: ' + ME.name, onclick: e => { e.stopPropagation(); menu.hidden = !menu.hidden; btn.setAttribute('aria-expanded', String(!menu.hidden)); } },
     h('span', { class: 'av' }, (ME.name[0] || '?').toUpperCase()), h('span', { class: 'an' }, ME.name.split(' ')[0]));
   box.replaceChildren(btn, menu);
 }
-document.addEventListener('click', () => { const m = $('#acct .acct-menu'); if (m) m.hidden = true; });
+const closeAcctMenu = () => { const m = $('#acct .acct-menu'); if (m) { m.hidden = true; const b = $('#acct .pill-btn'); if (b) b.setAttribute('aria-expanded', 'false'); } };
+document.addEventListener('click', closeAcctMenu);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { const m = $('#acct .acct-menu'); if (m && !m.hidden) { closeAcctMenu(); const b = $('#acct .pill-btn'); if (b) b.focus(); } } });
 async function loadMe() {
   try { ME = (await api('/api/auth/me')).user; } catch { ME = null; }
   PROG = {};
@@ -205,17 +228,18 @@ const niceName = n => n.name.replace(/\.pdf$/i, '');
 const icon = n => ICONS[n.material] || '📄';
 
 /* ---------- navigation ---------- */
-function openNode(n) {
-  openedInApp = true; location.hash = '#/read/' + encodeURIComponent(n.id);
-}
-const dlLink = (n, label) => h('a', { class: 'btn', href: `/files/${encodeURIComponent(n.id)}/download`, download: '', title: 'Download PDF', onclick: () => toast('Downloading…') }, '⬇', h('span', null, label ? ' ' + label : ' Download'));
+const readHref = n => '#/read/' + encodeURIComponent(n.id);
+function openNode(n) { openedInApp = true; location.hash = readHref(n); }
+// A real link (keyboard, middle-click and screen-reader friendly) that opens the in-app reader.
+const readLink = (n, attrs, ...kids) => h('a', { href: readHref(n), onclick: () => { openedInApp = true; }, ...attrs }, ...kids);
+const dlLink = (n, label) => h('a', { class: 'btn', href: `/files/${encodeURIComponent(n.id)}/download`, download: '', title: 'Download PDF', 'aria-label': 'Download ' + niceName(n), onclick: () => toast('Downloading…') }, '⬇', h('span', null, label ? ' ' + label : ' Download'));
 
 /* ---------- cards & rows ---------- */
 function metaLine(n) {
   return h('div', { class: 'meta' },
     n.size ? h('span', null, fmtSize(n.size)) : null,
     n.modified ? h('span', null, fmtDate(n.modified)) : null,
-    h('span', null, '👁 ' + n.views), h('span', null, '⬇ ' + n.downloads));
+    h('span', { title: n.views + ' views' }, '👁 ' + n.views), h('span', { title: n.downloads + ' downloads' }, '⬇ ' + n.downloads));
 }
 const badge = n => h('span', { class: 'badge b-' + n.material }, LABELS[n.material] || 'Notes');
 
@@ -226,27 +250,27 @@ function cardProgress(n) {
 const ctx = n => { const t = [n.class, n.subject].filter(Boolean).join(' · '); return t ? h('div', { class: 'path', title: t }, t) : null; };
 function card(n, showPath) {
   const c = h('div', { class: 'card ' + 'f-' + n.material },
-    h('div', { class: 'thumb', onclick: () => openNode(n), role: 'button', 'aria-label': 'Open ' + n.name }, icon(n)),
+    readLink(n, { class: 'thumb', 'aria-label': 'Open ' + n.name, tabindex: '-1' }, icon(n)),
     starBtn(n),
     h('div', { class: 'body' },
       badge(n),
-      h('div', { class: 'name', title: n.name, onclick: () => openNode(n) }, niceName(n)),
+      readLink(n, { class: 'name', title: n.name }, niceName(n)),
       showPath ? ctx(n) : null,
       metaLine(n),
       cardProgress(n),
       h('div', { class: 'actions' },
-        h('button', { class: 'btn pri grow', onclick: () => openNode(n) }, '📖 Read'), dlLink(n, ''))));
+        readLink(n, { class: 'btn pri grow', 'aria-label': 'Read ' + niceName(n) }, '📖 Read'), dlLink(n, ''))));
   return c;
 }
 function row(n, showPath) {
   return h('div', { class: 'row' },
     h('div', { class: 'ico' }, icon(n)),
-    h('div', { class: 'main', onclick: () => openNode(n) },
+    readLink(n, { class: 'main' },
       h('div', { class: 'name', title: n.name }, niceName(n)),
       showPath ? ctx(n) : null,
       metaLine(n), cardProgress(n)),
     h('div', { class: 'rside' }, badge(n),
-      h('button', { class: 'btn pri', onclick: () => openNode(n) }, '📖', h('span', null, ' Read')), dlLink(n, ''),
+      readLink(n, { class: 'btn pri', 'aria-label': 'Read ' + niceName(n) }, '📖', h('span', null, ' Read')), dlLink(n, ''),
       starBtn(n)));
 }
 function items(list, showPath) {
@@ -306,7 +330,7 @@ function dropdown({ key, label, icon, color, allLabel, options, value, pill }) {
   if (value && !options.some(o => o.value === value)) all.push({ value, label: value });
   const cur = all.find(o => o.value === value) || all[0];
   const menu = h('ul', { class: 'dd-menu', role: 'listbox', hidden: true });
-  const btn = h('button', { class: 'dd-btn', type: 'button', 'aria-haspopup': 'listbox', 'aria-expanded': 'false', 'aria-label': `${label}: ${cur.label}` },
+  const btn = h('button', { class: 'dd-btn', type: 'button', 'aria-haspopup': 'listbox', 'aria-expanded': 'false', 'aria-label': (() => { const l = label.replace(/^[^\w]+/, ''); return pill && !value ? l : `${l}: ${cur.label}`; })() },
     icon ? h('span', { class: 'ic', 'aria-hidden': 'true' }, icon) : null,
     h('span', { class: 'tx' }, h('span', { class: 'lb' }, label), h('span', { class: 'vl' }, pill && !value ? label : cur.label)),
     h('span', { class: 'chev', 'aria-hidden': 'true' }, '▾'));
@@ -437,6 +461,7 @@ async function pageLibrary(f, rid) {
   }
   app.replaceChildren(...out.flat().filter(Boolean));
   document.title = 'UPNOTES · GCM Convent School';
+  announce(dashboard ? 'Dashboard' : `${d.total} ${d.total === 1 ? 'document' : 'documents'} found`);
 }
 function appendMore(holder, d, f) {
   let offset = d.items.length;
@@ -473,7 +498,7 @@ async function pageSaved(rid) {
   app.replaceChildren(h('h2', { class: 'sec', style: 'margin-top:0' }, '★ Your saved study list'),
     h('p', { style: 'color:var(--mute);margin-top:-4px' }, 'Your saved list stays on this device.'),
     list.length ? items(list, true) : empty('⭐', 'Nothing saved yet. Tap the star on any chapter or file to keep it here.'));
-  document.title = 'Saved · Study Portal';
+  document.title = 'Saved list · UPNOTES';
 }
 
 async function route(force) {
@@ -508,7 +533,7 @@ async function renderBase(hash) {
   const rid = ++renderId;
   const lib = isLibrary(hash);
   const f = lib ? readFilters(hash) : null;
-  $('#q').value = lib ? f.q : '';
+  if (document.activeElement !== $('#q')) $('#q').value = lib ? f.q : '';
   // Re-rendering the library after a dropdown change keeps the page in place (no skeleton flash).
   if (!(lib && app.querySelector('.blocks'))) {
     app.replaceChildren(h('div', { class: 'grid' }, [1, 2, 3, 4, 5, 6].map(() => h('div', { class: 'skeleton' }))));
@@ -553,26 +578,30 @@ async function openReader(id) {
   const title = h('div', { class: 'title' }, 'Loading…');
   const pg = h('span', { class: 'pg' }, '');
   const rp = h('div', { class: 'rprog', role: 'progressbar', 'aria-label': 'Reading progress' }, h('i'));
-  const scroll = h('div', { class: 'rscroll' }, h('div', { class: 'rmsg' }, 'Opening document…'));
+  const scroll = h('div', { class: 'rscroll', tabindex: '-1', role: 'document', 'aria-label': 'Document pages' }, h('div', { class: 'rmsg' }, h('div', { class: 'spinner', 'aria-hidden': 'true' }), 'Opening document…'));
   const star = starBtn({ id }, '');
   star.className = 'btn'; star.textContent = '★'; star.style.cssText = 'width:auto;height:auto;border-radius:9px;font-size:18px;box-shadow:none;border:0;padding:6px 11px';
   star.classList.toggle('on', isSaved(id));
   const eid = encodeURIComponent(id);
   const dl = h('a', { class: 'btn pri', href: `/files/${eid}/download`, download: '', onclick: () => toast('Downloading…') }, '⬇', h('span', { class: 'lbl' }, ' Download'));
-  const zoomTo = z => { if (!st.pdf) return; st.zoom = Math.min(3, Math.max(0.5, z)); layout(); };
+  const zoomLbl = h('button', { class: 'btn zlbl', type: 'button', title: 'Reset zoom', 'aria-label': 'Reset zoom to 100%', onclick: () => zoomTo(1) }, '100%');
+  const zoomTo = z => { if (!st.pdf) return; st.zoom = Math.min(3, Math.max(0.5, z)); zoomLbl.textContent = Math.round(st.zoom * 100) + '%'; layout(); };
+  st.setZoom = zoomTo;
   const bar = h('div', { class: 'rbar' },
     h('button', { class: 'btn', onclick: exitReader, 'aria-label': 'Close reader' }, '←', h('span', { class: 'lbl' }, ' Back')),
     title, pg,
-    h('button', { class: 'btn', onclick: () => zoomTo(st.zoom - 0.25), 'aria-label': 'Zoom out' }, '−'),
-    h('button', { class: 'btn', onclick: () => zoomTo(st.zoom + 0.25), 'aria-label': 'Zoom in' }, '+'),
+    h('button', { class: 'btn', type: 'button', onclick: () => zoomTo(st.zoom - 0.25), 'aria-label': 'Zoom out' }, '−'),
+    zoomLbl,
+    h('button', { class: 'btn', type: 'button', onclick: () => zoomTo(st.zoom + 0.25), 'aria-label': 'Zoom in' }, '+'),
     star, dl);
   reader.replaceChildren(bar, rp, scroll);
+  scroll.focus({ preventScroll: true });
 
   try {
     const info = await api('/api/files/' + eid);
     if (R !== st) return;
     if (info.node.is_folder) { location.hash = '#/'; return; }
-    title.textContent = niceName(info.node); document.title = niceName(info.node) + ' · Study Portal';
+    title.textContent = niceName(info.node); document.title = niceName(info.node) + ' · UPNOTES';
     if (typeof pdfjsLib === 'undefined') throw new Error('PDF viewer failed to load');
     pdfjsLib.GlobalWorkerOptions.workerSrc = '/static/vendor/pdf.worker.min.js';
     st.pdf = await pdfjsLib.getDocument({ url: `/files/${eid}/view`, isEvalSupported: false }).promise;
@@ -607,7 +636,8 @@ async function openReader(id) {
     if (R !== st) return;
     scroll.replaceChildren(h('div', { class: 'rmsg' }, h('p', null, '⚠️ Could not open this document in the reader.'),
       h('p', { style: 'opacity:.8' }, 'You can still download it and open it on your device.'),
-      h('a', { class: 'btn pri', href: `/files/${eid}/download`, download: '' }, '⬇ Download PDF')));
+      h('a', { class: 'btn pri', href: `/files/${eid}/download`, download: '' }, '⬇ Download PDF'),
+      ' ', h('button', { class: 'btn', type: 'button', onclick: () => { const i = R && R.id; closeReader(); if (i) openReader(i); } }, '↻ Try again')));
   }
 
   function layout() {
@@ -658,13 +688,27 @@ document.addEventListener('keydown', e => {
   if (!R) return;
   if (e.key === 'Escape') exitReader();
   else if (!R.pdf || e.ctrlKey || e.metaKey || e.altKey) return;
-  else if (e.key === '+' || e.key === '=') { R.zoom = Math.min(3, R.zoom + .25); R.layout && R.layout(); }
-  else if (e.key === '-') { R.zoom = Math.max(.5, R.zoom - .25); R.layout && R.layout(); }
+  else if (e.key === '+' || e.key === '=') R.setZoom && R.setZoom(R.zoom + .25);
+  else if (e.key === '-') R.setZoom && R.setZoom(R.zoom - .25);
+  else if (e.key === '0') R.setZoom && R.setZoom(1);
 });
 let rzT; window.addEventListener('resize', () => { if (R && R.layout && R.pdf) { clearTimeout(rzT); rzT = setTimeout(() => R && R.layout && R.pdf && R.layout(), 250); } });
 
 /* ---------- boot ---------- */
+let qTimer;
+$('#q').addEventListener('input', () => {
+  clearTimeout(qTimer);
+  const q = $('#q').value.trim();
+  if (q.length === 1) return; // wait for a meaningful query
+  qTimer = setTimeout(() => {
+    if ($('#q').value.trim() !== q) return;
+    const here = location.hash || '#/';
+    if (isLibrary(here)) { if (readFilters(here).q !== q) setFilters({ q }); }
+    else if (q) location.hash = filterHash({ ...readFilters('#/'), q });
+  }, 400);
+});
 $('#searchForm').addEventListener('submit', e => {
+  clearTimeout(qTimer);
   e.preventDefault();
   const q = $('#q').value.trim();
   const here = location.hash || '#/';

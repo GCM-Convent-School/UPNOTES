@@ -1,4 +1,4 @@
-:root{--bg:#e9eef6;--card:#fff;--ink:#1b1f2a;--mute:#6b7385;--line:#e4e9f2;--dark:#171a24;--blue:#3b5bdb;--navy:#1b3a6b;--navy2:#254c8c;--gold:#f2b705;--r:20px;
+:root{--bg:#e9eef6;--card:#fff;--ink:#1b1f2a;--mute:#586079;--line:#e4e9f2;--dark:#171a24;--blue:#3b5bdb;--navy:#1b3a6b;--navy2:#254c8c;--gold:#f2b705;--r:20px;
 --p-purple:#ddd5ff;--p-yellow:#fbf0a0;--p-blue:#cbe5ff;--p-green:#c9f2da;--p-pink:#ffd9e3;--p-orange:#ffe2c2;
 --notes:#3b5bdb;--papers:#e0457b;--revision:#12a26a;--worksheets:#e08a00;--shadow:0 6px 22px rgba(30,45,90,.08)}
 *{box-sizing:border-box}
@@ -22,7 +22,7 @@ button{font:inherit;cursor:pointer;color:inherit}
 .menu .count{font-style:normal;font-size:12px;font-weight:700;background:#eef1f8;color:#55607a;border-radius:99px;padding:2px 9px;min-width:26px;text-align:center}
 .menu a.on .count{background:rgba(255,255,255,.18);color:#fff}
 .menu .count:empty{display:none}
-.menu-title{margin:16px 14px 4px;font-size:11.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#98a1b5}
+.menu-title{margin:16px 14px 4px;font-size:11.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#5f6880}
 .side-foot{margin-top:auto;display:flex;flex-direction:column;gap:10px}
 .admin-link{font-size:13px;color:var(--mute);padding:6px 14px}.admin-link:hover{color:var(--ink);text-decoration:underline}
 .mini-prog{background:linear-gradient(135deg,var(--p-purple),var(--p-blue));border-radius:18px;padding:14px}
@@ -237,3 +237,48 @@ table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;p
 .nrow label,label.nrow input[type=checkbox]{width:auto}label.nrow input[type=checkbox]{width:20px;height:20px;margin-right:6px}
 .udest{padding:10px 14px;border-radius:12px;font-weight:600;font-size:14px;margin:0 0 12px}.udest.ok{background:#e6f7ee;color:#0b6b3f}.udest.warn{background:#fff8e1;color:#7a5b00}
 .librow .ntxt input{border:1px solid transparent;background:transparent;padding:6px 8px;border-radius:8px;font:inherit}.librow .ntxt input:hover,.librow .ntxt input:focus{border-color:var(--line);background:#fff}.librow .ntxt{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.librow .ntxt input{flex:1;min-width:200px}
+
+/* ===== UX polish: accessibility, touch targets, motion ===== */
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.skip{position:fixed;left:12px;top:-60px;z-index:400;background:var(--dark);color:#fff;padding:10px 16px;border-radius:12px;font-weight:700;transition:top .15s}
+.skip:focus{top:12px}
+main:focus{outline:none}
+a.thumb,a.name,a.main{color:inherit}
+a.name:hover,.row a.main:hover .name{text-decoration:underline}
+.card .thumb,.card .name{cursor:pointer}
+a.btn{text-decoration:none}
+.pw-wrap{position:relative}.pw-wrap input{padding-right:64px}
+.pw-toggle{position:absolute;right:6px;top:50%;transform:translateY(-50%);border:0;background:none;color:var(--blue);font-weight:700;font-size:13px;padding:8px 10px;border-radius:8px;min-height:36px}
+.pw-toggle:hover{background:#eef1f8}
+.spinner{width:34px;height:34px;margin:0 auto 14px;border:4px solid rgba(255,255,255,.25);border-top-color:var(--gold);border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.btn.zlbl{min-width:58px;font-variant-numeric:tabular-nums}
+.btn:disabled{opacity:.6;cursor:progress}
+.btn:active,.chip:active,.dd-btn:active{transform:scale(.98)}
+/* bigger tap targets on touch screens (>=44px) */
+@media(pointer:coarse){
+  .btn,.chip,.pill-btn,.pill-link,.tabs button{min-height:44px}
+  .star,.row .star{width:44px;height:44px}
+  .modal-x{width:44px;height:44px}
+  .admin-link{padding:12px 14px}
+  .dd.pill .dd-btn{min-height:44px}
+  .dd-menu li{padding:13px 12px}
+  .seg button{min-width:48px;min-height:44px}
+}
+/* closed mobile menu must not be tabbable / readable */
+@media(max-width:1000px){
+  .side{visibility:hidden;transition:transform .22s,visibility 0s .22s}
+  .side.open{visibility:visible;transition:transform .22s,visibility 0s}
+}
+/* iOS zooms into inputs below 16px */
+@media(max-width:720px){
+  .tools select,.aform select,.lfields input,.lfields select,.panel input[type=password],.aform input,.aform textarea{font-size:16px}
+  .bar{align-items:stretch}.tools{width:100%}.tools select{flex:1}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+  .card:hover,.dd-btn:hover{transform:none}
+}
+.pill-btn,.pill-link{white-space:nowrap;flex:none}
+.searchbox{min-width:0}.topbar{gap:8px}
+@media(max-width:480px){.searchbox{padding:0 12px}.acct>.pill-btn:only-child{padding:10px 12px}}
