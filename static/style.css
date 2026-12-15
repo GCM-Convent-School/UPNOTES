@@ -363,3 +363,47 @@ label.nrow input[type=checkbox]{width:20px;height:20px;margin-right:6px}
 #nmsg,#umsg,#smsg,#msg,#stmsg{color:var(--mute)}
 #nmsg.ok,#umsg.ok,#smsg.ok,#msg.ok,#stmsg.ok{color:var(--navy);font-weight:700}
 #nmsg.err,#umsg.err,#smsg.err,#msg.err,#stmsg.err{color:var(--deep-navy);font-weight:700}
+/* ===== UX polish: accessibility, touch targets, motion ===== */
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.skip{position:fixed;left:12px;top:-60px;z-index:400;background:var(--navy);color:#fff;padding:10px 16px;border-radius:12px;font-weight:700;transition:top .15s}
+.skip:focus{top:12px}
+main:focus{outline:none}
+a.thumb,a.name,a.main{color:inherit}
+a.name:hover,.row a.main:hover .name{text-decoration:underline}
+.card .thumb,.card .name{cursor:pointer}
+a.btn{text-decoration:none}
+.pw-wrap{position:relative}.pw-wrap input{padding-right:64px}
+.pw-toggle{position:absolute;right:6px;top:50%;transform:translateY(-50%);border:0;background:none;color:var(--navy);font-weight:700;font-size:13px;padding:8px 10px;border-radius:8px;min-height:36px}
+.pw-toggle:hover{background:var(--navy-tint)}
+.spinner{width:34px;height:34px;margin:0 auto 14px;border:4px solid var(--white-22);border-top-color:var(--gold);border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.btn.zlbl{min-width:58px;font-variant-numeric:tabular-nums}
+.btn:disabled{opacity:.6;cursor:progress}
+.btn:active,.chip:active,.dd-btn:active{transform:scale(.98)}
+/* bigger tap targets on touch screens (>=44px) */
+@media(pointer:coarse){
+  .btn,.chip,.pill-btn,.pill-link,.tabs button{min-height:44px}
+  .star,.row .star{width:44px;height:44px}
+  .modal-x{width:44px;height:44px}
+  .admin-link{padding:12px 14px}
+  .dd.pill .dd-btn{min-height:44px}
+  .dd-menu li{padding:13px 12px}
+  .seg button{min-width:48px;min-height:44px}
+}
+/* closed mobile menu must not be tabbable / readable */
+@media(max-width:1000px){
+  .side{visibility:hidden;transition:transform .22s,visibility 0s .22s}
+  .side.open{visibility:visible;transition:transform .22s,visibility 0s}
+}
+/* iOS zooms into inputs below 16px */
+@media(max-width:720px){
+  .tools select,.aform select,.lfields input,.lfields select,.panel input[type=password],.aform input,.aform textarea{font-size:16px}
+  .bar{align-items:stretch}.tools{width:100%}.tools select{flex:1}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+  .card:hover,.dd-btn:hover{transform:none}
+}
+.pill-btn,.pill-link{white-space:nowrap;flex:none}
+.searchbox{min-width:0}.topbar{gap:8px}
+@media(max-width:480px){.searchbox{padding:0 12px}.acct>.pill-btn:only-child{padding:10px 12px}}
