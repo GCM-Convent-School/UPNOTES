@@ -49,12 +49,15 @@ async function refresh() {
 /* ----- login (mobile OTP, or the server admin token) ----- */
 const post = (path, payload) => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
   .then(async r => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'request failed'); return d; });
-$('#swap').onclick = e => {
-  e.preventDefault(); $('#lerr').textContent = '';
-  const t = $('#byToken').hidden;
-  $('#byToken').hidden = !t; $('#byOtp').hidden = t; $('#tok').required = t;
-  $('#swap').textContent = t ? 'Use my mobile number (OTP) instead' : 'Use the admin token instead';
+let mode = 'otp';
+const setMode = m => {
+  mode = m; $('#lerr').textContent = '';
+  $('#byOtp').hidden = m !== 'otp'; $('#byEmail').hidden = m !== 'email'; $('#byToken').hidden = m !== 'token';
+  $('#tok').required = m === 'token';
+  document.querySelectorAll('.mode').forEach(x => x.style.fontWeight = x.dataset.mode === m ? '700' : '500');
 };
+document.querySelectorAll('.mode').forEach(x => x.onclick = e => { e.preventDefault(); setMode(x.dataset.mode); });
+setMode('otp');
 async function sendOtp(e) {
   if (e) e.preventDefault(); $('#lerr').textContent = '';
   try {
@@ -71,13 +74,16 @@ $('#changeNum').onclick = e => { e.preventDefault(); $('#otpStep2').hidden = tru
 $('#f').addEventListener('submit', async e => {
   e.preventDefault(); $('#lerr').textContent = '';
   try {
-    if (!$('#byToken').hidden) {
+    if (mode === 'token') {
       token = $('#tok').value; sessionStorage.setItem('gcm_admin', token);
+    } else if (mode === 'email') {
+      token = ''; sessionStorage.removeItem('gcm_admin');
+      await post('/api/auth/admin-login', { email: $('#aemail').value, password: $('#apw').value });
     } else {
       token = ''; sessionStorage.removeItem('gcm_admin');
       await post('/api/auth/admin-otp/verify', { phone: $('#phone').value, code: $('#otp').value });
     }
-    $('#otp').value = ''; $('#tok').value = '';
+    $('#otp').value = ''; $('#tok').value = ''; $('#apw').value = '';
     await start();
     if ($('#dash').hidden && !$('#lerr').textContent) $('#lerr').textContent = '⚠ Invalid admin token.';
   } catch (x) { $('#lerr').textContent = '⚠ ' + x.message; }
@@ -219,9 +225,9 @@ $('#sync').onclick = async () => {
 async function loadStaff() {
   try {
     const d = await call('/api/admin/staff'); const tb = $('#stafflist'); tb.replaceChildren();
-    if (!d.items.length) tb.append(el('tr', {}, el('td', { colSpan: 4, style: 'color:var(--mute)' }, 'No teacher accounts yet.')));
+    if (!d.items.length) tb.append(el('tr', {}, el('td', { colSpan: 5, style: 'color:var(--mute)' }, 'No teacher accounts yet.')));
     for (const u of d.items) {
-      tb.append(el('tr', {}, el('td', {}, u.name), el('td', {}, u.username), el('td', {}, u.phone || '–'),
+      tb.append(el('tr', {}, el('td', {}, u.name), el('td', {}, u.username), el('td', {}, u.phone || '–'), el('td', {}, u.email || '–'),
         el('td', {}, el('button', { className: 'btn', onclick: async () => { if (confirm(`Remove ${u.name}'s admin account?`)) { await call('/api/admin/staff/' + u.id, 'DELETE'); loadStaff(); } } }, 'Remove'))));
     }
   } catch {}
@@ -229,7 +235,7 @@ async function loadStaff() {
 $('#sform').addEventListener('submit', async e => {
   e.preventDefault(); $('#stmsg').className = ''; $('#stmsg').textContent = '';
   try {
-    await call('/api/admin/staff', 'POST', { name: $('#sname').value, username: $('#suser').value, phone: $('#sphone').value, password: $('#spw').value });
+    await call('/api/admin/staff', 'POST', { name: $('#sname').value, username: $('#suser').value, phone: $('#sphone').value, email: $('#semail').value, password: $('#spw').value });
     e.target.reset(); $('#stmsg').className = 'ok'; $('#stmsg').textContent = '✓ Account created.'; loadStaff();
   } catch (x) { $('#stmsg').className = 'err'; $('#stmsg').textContent = '⚠ ' + x.message; }
 });

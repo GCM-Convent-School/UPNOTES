@@ -22,13 +22,18 @@
           <p style="text-align:center;margin:10px 0 0"><a href="#" id="resend" class="link">Send a new code</a> · <a href="#" id="changeNum" class="link">Change number</a></p>
         </div>
       </div>
+      <div id="byEmail" hidden>
+        <label class="fld"><span>Admin email</span><input id="aemail" type="email" autocomplete="username" placeholder="name@gcmconventschool.in"></label>
+        <label class="fld"><span>Password</span><input id="apw" type="password" autocomplete="current-password"></label>
+        <button class="btn pri wide" type="submit">Sign in</button>
+      </div>
       <div id="byToken" hidden>
         <label class="fld"><span>Admin token (<code>ADMIN_TOKEN</code> in the server's <code>.env</code>)</span><input type="password" id="tok" autocomplete="off"></label>
         <button class="btn pri wide" type="submit">Sign in</button>
       </div>
     </form>
     <p id="lerr" class="err"></p>
-    <p style="text-align:center;margin:0"><a href="#" id="swap" class="link">Use the admin token instead</a></p>
+    <p style="text-align:center;margin:0"><a href="#" data-mode="otp" class="link mode">Mobile OTP</a> · <a href="#" data-mode="email" class="link mode">Email &amp; password</a> · <a href="#" data-mode="token" class="link mode">Admin token</a></p>
   </div>
 
   <div id="dash" hidden>
@@ -148,13 +153,14 @@
         <div class="grid3">
           <label class="fld"><span>Name</span><input id="sname" required maxlength="60"></label>
           <label class="fld"><span>Username</span><input id="suser" required maxlength="30" autocomplete="off"></label>
-          <label class="fld"><span>Mobile number (optional)</span><input id="sphone" inputmode="tel" maxlength="16" placeholder="10 digits"></label>
+          <label class="fld"><span>Mobile number (for OTP sign-in)</span><input id="sphone" inputmode="tel" maxlength="16" placeholder="10 digits"></label>
+          <label class="fld"><span>Email (for email sign-in)</span><input id="semail" type="email" maxlength="120" placeholder="name@gcmconventschool.in"></label>
         </div>
         <div class="arow"><label class="fld" style="margin:0;flex:1;min-width:200px"><span>Password</span><input id="spw" type="password" required minlength="6" autocomplete="new-password"></label>
           <button class="btn pri" type="submit">Add account</button></div>
       </form>
       <p id="stmsg"></p>
-      <div class="tscroll"><table><thead><tr><th>Name</th><th>Username</th><th>Mobile</th><th></th></tr></thead><tbody id="stafflist"></tbody></table></div>
+      <div class="tscroll"><table><thead><tr><th>Name</th><th>Username</th><th>Mobile</th><th>Email</th><th></th></tr></thead><tbody id="stafflist"></tbody></table></div>
     </section>
   </div>
 </main>

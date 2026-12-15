@@ -24,6 +24,7 @@ const (
 )
 
 // normPhone keeps the digits of a mobile number (last 10, so +91 / 0 prefixes do not matter).
+
 func normPhone(s string) string {
 	var b strings.Builder
 	for _, r := range s {
@@ -63,7 +64,7 @@ func (d *DB) migrateAccounts() error {
 		}
 	}
 	rows.Close()
-	for col, def := range map[string]string{"role": "TEXT NOT NULL DEFAULT 'student'", "phone": "TEXT NOT NULL DEFAULT ''"} {
+	for col, def := range map[string]string{"role": "TEXT NOT NULL DEFAULT 'student'", "phone": "TEXT NOT NULL DEFAULT ''", "email": "TEXT NOT NULL DEFAULT ''"} {
 		if !have[col] {
 			if _, err := d.Exec(`ALTER TABLE users ADD COLUMN ` + col + ` ` + def); err != nil {
 				return err
@@ -71,6 +72,9 @@ func (d *DB) migrateAccounts() error {
 		}
 	}
 	if _, err = d.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone ON users(phone) WHERE phone<>''`); err != nil {
+		return err
+	}
+	if _, err = d.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email) WHERE email<>''`); err != nil {
 		return err
 	}
 	var hasName int
@@ -81,12 +85,12 @@ func (d *DB) migrateAccounts() error {
 	return err
 }
 
-func (d *DB) createStaff(name, username, phone, password string) (int64, error) {
+func (d *DB) createStaff(name, username, phone, email, password string) (int64, error) {
 	id, err := d.createUser(username, name, "", password)
 	if err != nil {
 		return 0, err
 	}
-	if _, err := d.Exec(`UPDATE users SET role='admin',phone=? WHERE id=?`, phone, id); err != nil {
+	if _, err := d.Exec(`UPDATE users SET role='admin',phone=?,email=? WHERE id=?`, phone, email, id); err != nil {
 		d.Exec(`DELETE FROM users WHERE id=?`, id)
 		return 0, err
 	}
@@ -109,7 +113,7 @@ func (a *App) bootstrapAdmin() {
 		return
 	}
 	phone := normPhone(env("ADMIN_PHONE", ""))
-	if _, err := a.db.createStaff(env("ADMIN_NAME", "Administrator"), u, phone, p); err != nil {
+	if _, err := a.db.createStaff(env("ADMIN_NAME", "Administrator"), u, phone, strings.ToLower(strings.TrimSpace(env("ADMIN_EMAIL", ""))), p); err != nil {
 		log.Printf("could not create the admin account: %v", err)
 		return
 	}
@@ -149,7 +153,7 @@ func (a *App) adminListStaff(w http.ResponseWriter, r *http.Request) {
 	if !a.tokenOnly(w, r) {
 		return
 	}
-	rows, err := a.db.Query(`SELECT id,username,name,phone,created,last_seen FROM users WHERE role='admin' ORDER BY created`)
+	rows, err := a.db.Query(`SELECT id,username,name,phone,email,created,last_seen FROM users WHERE role='admin' ORDER BY created`)
 	if err != nil {
 		jerr(w, 500, "database error")
 		return
@@ -158,9 +162,9 @@ func (a *App) adminListStaff(w http.ResponseWriter, r *http.Request) {
 	out := []map[string]any{}
 	for rows.Next() {
 		var id int64
-		var un, name, phone, created, seen string
-		if rows.Scan(&id, &un, &name, &phone, &created, &seen) == nil {
-			out = append(out, map[string]any{"id": id, "username": un, "name": name, "phone": phone, "created": created, "last_seen": seen})
+		var un, name, phone, email, created, seen string
+		if rows.Scan(&id, &un, &name, &phone, &email, &created, &seen) == nil {
+			out = append(out, map[string]any{"id": id, "username": un, "name": name, "phone": phone, "email": email, "created": created, "last_seen": seen})
 		}
 	}
 	writeJSON(w, 200, map[string]any{"items": out})
@@ -170,19 +174,23 @@ func (a *App) adminAddStaff(w http.ResponseWriter, r *http.Request) {
 	if !a.tokenOnly(w, r) {
 		return
 	}
-	var in struct{ Name, Username, Phone, Password string }
+	var in struct{ Name, Username, Phone, Email, Password string }
 	if !readJSON(w, r, &in, 2048) {
 		return
 	}
 	name := cleanText(in.Name, 60)
 	username := strings.ToLower(strings.TrimSpace(in.Username))
 	phone := normPhone(in.Phone)
+	email := strings.ToLower(strings.TrimSpace(in.Email))
 	switch {
 	case utf8.RuneCountInString(name) < 2:
 		jerr(w, 400, "please enter the teacher's name")
 		return
 	case !usernameRe.MatchString(username) || allDigits(username):
 		jerr(w, 400, "username must be 3–30 letters/numbers (with at least one letter)")
+		return
+	case email != "" && !emailRe.MatchString(email):
+		jerr(w, 400, "that email address does not look right")
 		return
 	case in.Phone != "" && len(phone) != 10:
 		jerr(w, 400, "mobile number must have 10 digits")
@@ -191,10 +199,10 @@ func (a *App) adminAddStaff(w http.ResponseWriter, r *http.Request) {
 		jerr(w, 400, "password must be at least 6 characters")
 		return
 	}
-	id, err := a.db.createStaff(name, username, phone, in.Password)
+	id, err := a.db.createStaff(name, username, phone, email, in.Password)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
-			jerr(w, 409, "that username or mobile number is already in use")
+			jerr(w, 409, "that username, mobile number or email is already in use")
 		} else {
 			jerr(w, 500, "could not create the account")
 		}

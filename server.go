@@ -62,6 +62,7 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("POST /api/auth/register", a.register)
 	mux.HandleFunc("POST /api/auth/login", a.login)
 	mux.HandleFunc("POST /api/auth/logout", a.logout)
+	mux.HandleFunc("POST /api/auth/admin-login", a.adminPasswordLogin)
 	mux.HandleFunc("POST /api/auth/admin-otp/request", a.otpRequest)
 	mux.HandleFunc("POST /api/auth/admin-otp/verify", a.otpVerify)
 	mux.HandleFunc("GET /api/auth/me", a.me)
