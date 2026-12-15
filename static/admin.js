@@ -142,12 +142,27 @@ async function loadUploads() {
         el('button', { className: 'btn', onclick: async () => { if (confirm(`Delete "${u.name}"? Students will no longer see it.` + (u.drive ? ' The file is moved to the Google Drive trash.' : ''))) { await call('/api/admin/uploads/' + u.id, 'DELETE'); loadUploads(); } } }, 'Delete')));
     }
   } catch {}
-  try { // suggestions for class / subject from what already exists
-    const f = await (await fetch('/api/explore?limit=1')).json();
-    $('#clsList').replaceChildren(...f.facets.classes.map(c => el('option', { value: c.name })));
-    $('#subList').replaceChildren(...f.facets.subjects.map(c => el('option', { value: c.name })));
+  loadCatalog();
+}
+async function loadCatalog() { // classes / subjects that exist or were added here
+  try {
+    const c = await call('/api/admin/catalog');
+    $('#clsList').replaceChildren(...c.classes.map(n => el('option', { value: n })));
+    $('#subList').replaceChildren(...c.subjects.map(n => el('option', { value: n })));
+    const box = $('#cat'); box.replaceChildren();
+    if (!c.classes.length) box.append(el('small', { style: 'color:var(--mute)' }, 'No classes yet. Add one above, or just upload notes and they are filed automatically.'));
+    for (const cl of c.classes) box.append(el('div', { style: 'margin:4px 0' }, el('b', {}, cl + ': '), (c.by_class[cl] || []).join(', ') || el('small', { style: 'color:var(--mute)' }, 'no subjects yet')));
   } catch {}
 }
+$('#cform').addEventListener('submit', async e => {
+  e.preventDefault();
+  const m = $('#cmsg'); m.className = ''; m.textContent = 'Saving…';
+  try {
+    const r = await call('/api/admin/catalog', 'POST', { class: $('#ccls').value, subject: $('#csub').value });
+    m.className = 'ok'; m.textContent = `✓ ${r.class}${r.subject ? ' › ' + r.subject : ''} added` + (r.drive ? ' (folder created in Google Drive).' : '.');
+    $('#csub').value = ''; loadCatalog();
+  } catch (x) { m.className = 'err'; m.textContent = '⚠ ' + x.message; }
+});
 $('#uform').addEventListener('submit', async e => {
   e.preventDefault();
   const files = $('#ufile').files; if (!files.length) return;
@@ -158,7 +173,7 @@ $('#uform').addEventListener('submit', async e => {
   try {
     const r = await call('/api/admin/uploads', 'POST', null, fd);
     $('#umsg').className = 'ok';
-    $('#umsg').textContent = `✓ ${r.count} file${r.count === 1 ? '' : 's'} uploaded` + (r.where === 'drive' ? ' to Google Drive (' + $('#ucls').value.trim() + ' › ' + $('#usub').value.trim() + ').' : ' (saved in the portal).');
+    $('#umsg').textContent = `✓ ${r.count} file${r.count === 1 ? '' : 's'} uploaded` + (r.where === 'drive' ? ' to Google Drive' : ' (saved in the portal)') + (r.filed && r.filed.length ? ' — filed as: ' + [...new Set(r.filed)].join('; ') : '') + '.';
     $('#ufile').value = ''; $('#utitle').value = ''; loadUploads();
   } catch (x) { $('#umsg').className = 'err'; $('#umsg').textContent = '⚠ ' + x.message; }
   $('#ubtn').disabled = false;

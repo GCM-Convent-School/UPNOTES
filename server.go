@@ -78,6 +78,8 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("GET /api/admin/staff", a.adminListStaff)
 	mux.HandleFunc("POST /api/admin/staff", a.adminAddStaff)
 	mux.HandleFunc("DELETE /api/admin/staff/{id}", a.adminDeleteStaff)
+	mux.HandleFunc("GET /api/admin/catalog", a.adminCatalog)
+	mux.HandleFunc("POST /api/admin/catalog", a.adminCatalogAdd)
 	mux.HandleFunc("GET /api/admin/uploads", a.adminListUploads)
 	mux.HandleFunc("POST /api/admin/uploads", a.adminUpload)
 	mux.HandleFunc("DELETE /api/admin/uploads/{id}", a.adminDeleteUpload)

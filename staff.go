@@ -241,10 +241,7 @@ func (a *App) adminUpload(w http.ResponseWriter, r *http.Request) {
 	defer r.MultipartForm.RemoveAll()
 	class, subject := normClass(r.FormValue("class")), normSubject(r.FormValue("subject"))
 	typ := validType(r.FormValue("type"))
-	if class == "" || subject == "" || typ == "" {
-		jerr(w, 400, "choose the class, subject and type of these notes")
-		return
-	}
+	// Anything left blank (or "auto") is worked out per file from its name; see autoclass.go.
 	files := r.MultipartForm.File["file"]
 	if len(files) == 0 || len(files) > 20 {
 		jerr(w, 400, "choose 1–20 PDF files")
@@ -263,7 +260,7 @@ func (a *App) adminUpload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	var ids []string
+	var ids, filed []string
 	for _, fh := range files {
 		f, err := fh.Open()
 		if err != nil {
@@ -271,11 +268,32 @@ func (a *App) adminUpload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var id string
-		if toDrive {
-			id, err = a.uploadToDrive(ctx, f, fh.Size, fh.Filename, title, class, subject, typ)
-		} else {
-			id, err = a.storeUpload(f, fh.Filename, title, class, subject, typ)
+		dc, ds, dt := detectNotes(fh.Filename, title)
+		fc, fs, ft := class, subject, typ
+		if fc == "" {
+			fc = normClass(dc)
 		}
+		if fs == "" {
+			fs = normSubject(ds)
+		}
+		if ft == "" {
+			ft = dt
+		}
+		if ft == "" {
+			ft = "notes"
+		}
+		if fc == "" {
+			fc = unsortedClass
+		}
+		if fs == "" {
+			fs = unsortedSubject
+		}
+		if toDrive {
+			id, err = a.uploadToDrive(ctx, f, fh.Size, fh.Filename, title, fc, fs, ft)
+		} else {
+			id, err = a.storeUpload(f, fh.Filename, title, fc, fs, ft)
+		}
+		filed = append(filed, fc+" › "+fs+" › "+materialLabels[ft])
 		f.Close()
 		if err != nil {
 			jerr(w, 400, fh.Filename+": "+err.Error())
@@ -287,7 +305,7 @@ func (a *App) adminUpload(w http.ResponseWriter, r *http.Request) {
 	if toDrive {
 		where = "drive"
 	}
-	writeJSON(w, 201, map[string]any{"ids": ids, "count": len(ids), "where": where})
+	writeJSON(w, 201, map[string]any{"ids": ids, "count": len(ids), "where": where, "filed": filed})
 }
 
 func (a *App) adminListUploads(w http.ResponseWriter, r *http.Request) {
