@@ -194,8 +194,8 @@ func pathExt(f string) string {
 	return ""
 }
 
-// uploadToDrive files a PDF into  <synced folder> / Class / Subject / Type  and lists it for students at once.
-func (a *App) uploadToDrive(ctx context.Context, src io.Reader, size int64, filename, title, class, subject, typ string) (string, error) {
+// uploadToDrive files a PDF into  <synced folder> / Class / Subject / Type [/ Chapter]  and lists it for students at once.
+func (a *App) uploadToDrive(ctx context.Context, src io.Reader, size int64, filename, title, class, subject, typ, chapter string) (string, error) {
 	br := bufio.NewReader(src)
 	if head, err := br.Peek(5); err != nil || string(head) != "%PDF-" {
 		return "", errors.New("not a PDF file")
@@ -204,7 +204,11 @@ func (a *App) uploadToDrive(ctx context.Context, src io.Reader, size int64, file
 	root := a.db.getSetting("google_folder_id")
 	label := materialLabels[typ]
 	cur := root
-	for _, seg := range []string{class, subject, label} {
+	segs := []string{class, subject, label}
+	if chapter != "" {
+		segs = append(segs, chapter) // Class / Subject / Type / Chapter
+	}
+	for _, seg := range segs {
 		id, err := a.driveFolder(ctx, c, cur, seg)
 		if err != nil {
 			clearFolderCache()
@@ -217,7 +221,7 @@ func (a *App) uploadToDrive(ctx context.Context, src io.Reader, size int64, file
 	if err != nil {
 		return "", err
 	}
-	path := class + " / " + subject + " / " + label
+	path := strings.Join(segs, " / ")
 	if _, err := a.db.Exec(`INSERT OR REPLACE INTO nodes(id,parent_id,name,is_folder,size,modified,material,path,class_name,subject,seen) VALUES(?,?,?,?,?,?,?,?,?,?,1)`,
 		id, cur, name+".pdf", 0, size, now(), typ, path, class, subject); err != nil {
 		return "", errors.New("saved to Drive, but the portal database failed; run a sync")

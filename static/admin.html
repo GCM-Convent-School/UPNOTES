@@ -93,16 +93,18 @@
             <option value="">Auto-detect</option><option value="notes">Class Notes</option><option value="papers">Past Papers</option>
             <option value="revision">Revision Summaries</option><option value="worksheets">Worksheets</option></select></label>
         </div>
+        <label class="fld"><span>Chapter / topic (optional — for chapter-wise notes; auto-detected from names like “Chapter 3”)</span><input id="uchap" list="chList" placeholder="e.g. Chapter 3 or Light — Reflection" maxlength="60"></label>
         <label class="fld"><span>Title (optional — uses the file name if empty; only for a single file)</span><input id="utitle" maxlength="120"></label>
-        <datalist id="clsList"></datalist><datalist id="subList"></datalist>
+        <datalist id="clsList"></datalist><datalist id="subList"></datalist><datalist id="chList"></datalist>
         <div class="arow"><span id="umsg"></span><button class="btn pri" type="submit" id="ubtn">Upload</button></div>
       </form>
       <h3>Add a class or subject</h3>
-      <p style="color:var(--mute);margin-top:0">Any admin can add these. Leave Subject empty to add just a class. They appear in the lists above, and the folders are created in Google Drive when it is connected for uploads.</p>
+      <p style="color:var(--mute);margin-top:0">Any admin can add these. Leave Subject empty to add just a class; add a chapter to prepare chapter-wise notes. They appear in the lists above, and the folders are created in Google Drive when it is connected for uploads.</p>
       <form id="cform" class="aform">
         <div class="grid3">
           <label class="fld"><span data-lbl="class">Class</span><input id="ccls" list="clsList" placeholder="e.g. 7 or Class 7" maxlength="30" required></label>
           <label class="fld"><span data-lbl="subject" data-suffix=" (optional)">Subject (optional)</span><input id="csub" list="subList" placeholder="e.g. Science" maxlength="40"></label>
+          <label class="fld"><span>Chapter (optional, needs a subject)</span><input id="cchap" list="chList" placeholder="e.g. Chapter 4" maxlength="60"></label>
           <div class="arow" style="align-items:flex-end"><button class="btn pri" type="submit">Add</button></div>
         </div>
         <span id="cmsg"></span>

@@ -241,6 +241,7 @@ func (a *App) adminUpload(w http.ResponseWriter, r *http.Request) {
 	defer r.MultipartForm.RemoveAll()
 	class, subject := normClass(r.FormValue("class")), normSubject(r.FormValue("subject"))
 	typ := validType(r.FormValue("type"))
+	chapter := normChapter(r.FormValue("chapter"))
 	// Anything left blank (or "auto") is worked out per file from its name; see autoclass.go.
 	files := r.MultipartForm.File["file"]
 	if len(files) == 0 || len(files) > 20 {
@@ -276,6 +277,10 @@ func (a *App) adminUpload(w http.ResponseWriter, r *http.Request) {
 		if fs == "" {
 			fs = normSubject(ds)
 		}
+		fch := chapter
+		if fch == "" {
+			fch = detectChapter(fh.Filename, title)
+		}
 		if ft == "" {
 			ft = dt
 		}
@@ -289,11 +294,18 @@ func (a *App) adminUpload(w http.ResponseWriter, r *http.Request) {
 			fs = unsortedSubject
 		}
 		if toDrive {
-			id, err = a.uploadToDrive(ctx, f, fh.Size, fh.Filename, title, fc, fs, ft)
+			id, err = a.uploadToDrive(ctx, f, fh.Size, fh.Filename, title, fc, fs, ft, fch)
 		} else {
-			id, err = a.storeUpload(f, fh.Filename, title, fc, fs, ft)
+			id, err = a.storeUpload(f, fh.Filename, title, fc, fs, ft, fch)
 		}
-		filed = append(filed, fc+" › "+fs+" › "+materialLabels[ft])
+		where := fc + " › " + fs + " › " + materialLabels[ft]
+		if fch != "" {
+			where += " › " + fch
+			if err == nil {
+				a.db.Exec(`INSERT OR IGNORE INTO chapters(class_name,subject,chapter) VALUES(?,?,?)`, fc, fs, fch)
+			}
+		}
+		filed = append(filed, where)
 		f.Close()
 		if err != nil {
 			jerr(w, 400, fh.Filename+": "+err.Error())
@@ -364,7 +376,7 @@ func (a *App) adminDeleteUpload(w http.ResponseWriter, r *http.Request) {
 }
 
 // storeUpload saves a PDF stream into the uploads folder and lists it for students.
-func (a *App) storeUpload(src io.Reader, filename, title, class, subject, typ string) (string, error) {
+func (a *App) storeUpload(src io.Reader, filename, title, class, subject, typ, chapter string) (string, error) {
 	br := bufio.NewReader(src)
 	if head, err := br.Peek(5); err != nil || string(head) != "%PDF-" {
 		return "", errors.New("not a PDF file")
@@ -391,7 +403,7 @@ func (a *App) storeUpload(src io.Reader, filename, title, class, subject, typ st
 		name = "Untitled notes"
 	}
 	_, err = a.db.Exec(`INSERT INTO nodes(id,parent_id,name,is_folder,size,modified,material,path,class_name,subject,seen) VALUES(?,?,?,?,?,?,?,?,?,?,1)`,
-		id, "root", name+".pdf", 0, size, now(), typ, "Uploaded / "+class+" / "+subject, class, subject)
+		id, "root", name+".pdf", 0, size, now(), typ, strings.Join(compact("Uploaded", class, subject, chapter), " / "), class, subject)
 	if err != nil {
 		os.Remove(dst)
 		return "", errors.New("database error")
@@ -497,4 +509,15 @@ func (a *App) adminAssign(w http.ResponseWriter, r *http.Request) {
 			id, cls, sub, typ, keepName, keepName, keepName, map[bool]string{true: "yes", false: "no"}[res["renamed_in_drive"] == true])
 	}
 	writeJSON(w, 200, res)
+}
+
+// compact drops empty strings.
+func compact(parts ...string) []string {
+	out := parts[:0:0]
+	for _, p := range parts {
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

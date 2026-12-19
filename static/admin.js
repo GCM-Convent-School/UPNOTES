@@ -144,10 +144,19 @@ async function loadUploads() {
   } catch {}
   loadCatalog();
 }
+let chapters = {};
+function fillChapters() { // chapter suggestions for the chosen class + subject
+  const k = (norm($('#ucls').value) || '') + '|' + (norm($('#usub').value) || '');
+  const list = chapters[k] || [];
+  $('#chList').replaceChildren(...list.map(n => el('option', { value: n })));
+}
+const norm = v => { v = (v || '').trim(); if (/^\d+$/.test(v)) v = 'Class ' + v; return v.replace(/\s+/g, ' ').replace(/^(class)\s*/i, 'Class ').replace(/^Class (\w)/, (m, a) => 'Class ' + a).replace(/(^|\s)([a-z])/g, (m, s, ch) => s + ch.toUpperCase()); };
+$('#ucls').addEventListener('change', fillChapters); $('#usub').addEventListener('input', fillChapters);
 async function loadCatalog() { // classes / subjects that exist or were added here
   try {
     const c = await call('/api/admin/catalog');
     $('#clsList').replaceChildren(...c.classes.map(n => el('option', { value: n })));
+    chapters = c.chapters || {}; fillChapters();
     const sel = $('#ucls'), keep = sel.value, have = new Set([...sel.options].map(o => o.value));
     for (const n of c.classes) if (!have.has(n)) sel.append(el('option', {}, n)); // classes added by admins (e.g. Class 11) join the dropdown
     sel.value = keep;
@@ -161,9 +170,9 @@ $('#cform').addEventListener('submit', async e => {
   e.preventDefault();
   const m = $('#cmsg'); m.className = ''; m.textContent = 'Saving…';
   try {
-    const r = await call('/api/admin/catalog', 'POST', { class: $('#ccls').value, subject: $('#csub').value });
-    m.className = 'ok'; m.textContent = `✓ ${r.class}${r.subject ? ' › ' + r.subject : ''} added` + (r.drive ? ' (folder created in Google Drive).' : '.');
-    $('#csub').value = ''; loadCatalog();
+    const r = await call('/api/admin/catalog', 'POST', { class: $('#ccls').value, subject: $('#csub').value, chapter: $('#cchap').value });
+    m.className = 'ok'; m.textContent = `✓ ${r.class}${r.subject ? ' › ' + r.subject : ''}${r.chapter ? ' › ' + r.chapter : ''} added` + (r.drive ? ' (folder created in Google Drive).' : '.');
+    $('#csub').value = ''; $('#cchap').value = ''; loadCatalog();
   } catch (x) { m.className = 'err'; m.textContent = '⚠ ' + x.message; }
 });
 $('#uform').addEventListener('submit', async e => {
@@ -171,13 +180,13 @@ $('#uform').addEventListener('submit', async e => {
   const files = $('#ufile').files; if (!files.length) return;
   const fd = new FormData();
   for (const f of files) fd.append('file', f);
-  fd.append('class', $('#ucls').value); fd.append('subject', $('#usub').value); fd.append('type', $('#utype').value); fd.append('title', $('#utitle').value);
+  fd.append('class', $('#ucls').value); fd.append('subject', $('#usub').value); fd.append('type', $('#utype').value); fd.append('chapter', $('#uchap').value); fd.append('title', $('#utitle').value);
   $('#ubtn').disabled = true; $('#umsg').className = ''; $('#umsg').textContent = 'Uploading…';
   try {
     const r = await call('/api/admin/uploads', 'POST', null, fd);
     $('#umsg').className = 'ok';
     $('#umsg').textContent = `✓ ${r.count} file${r.count === 1 ? '' : 's'} uploaded` + (r.where === 'drive' ? ' to Google Drive' : ' (saved in the portal)') + (r.filed && r.filed.length ? ' — filed as: ' + [...new Set(r.filed)].join('; ') : '') + '.';
-    $('#ufile').value = ''; $('#utitle').value = ''; loadUploads();
+    $('#ufile').value = ''; $('#utitle').value = ''; $('#uchap').value = ''; loadUploads();
   } catch (x) { $('#umsg').className = 'err'; $('#umsg').textContent = '⚠ ' + x.message; }
   $('#ubtn').disabled = false;
 });

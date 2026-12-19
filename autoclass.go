@@ -120,3 +120,42 @@ func detectNotes(filename, title string) (class, subject, typ string) {
 	}
 	return
 }
+
+var (
+	chapterFind = regexp.MustCompile(`(?i)\b(chapter|chap|ch|unit|lesson|topic)[\s._\-]*([0-9]{1,3})\b`)
+	chapterOnly = regexp.MustCompile(`(?i)^(chapter|chap|ch|unit|lesson|topic)[\s._\-]*([0-9]{1,3})$`)
+)
+
+func chapterWord(w string) string {
+	switch strings.ToLower(w) {
+	case "unit":
+		return "Unit"
+	case "lesson":
+		return "Lesson"
+	case "topic":
+		return "Topic"
+	}
+	return "Chapter"
+}
+
+// normChapter tidies a chapter / topic name typed by an admin: "ch 3" -> "Chapter 3".
+// Anything else (e.g. "Light - Reflection") is kept as written.
+func normChapter(s string) string {
+	s = cleanText(s, 60)
+	s = strings.NewReplacer("/", "-", "\\", "-").Replace(s) // a chapter name must not create sub-folders
+	if m := chapterOnly.FindStringSubmatch(strings.TrimSpace(s)); m != nil {
+		n, _ := strconv.Atoi(m[2])
+		return chapterWord(m[1]) + " " + strconv.Itoa(n)
+	}
+	return strings.TrimSpace(s)
+}
+
+// detectChapter finds "Chapter 3", "Ch-3", "Unit 2" ... in a file name; "" if none.
+func detectChapter(filename, title string) string {
+	text := strings.NewReplacer("_", " ", "-", " ", ".", " ").Replace(strings.TrimSuffix(pathBase(filename), pathExt(filename)) + " " + title)
+	if m := chapterFind.FindStringSubmatch(text); m != nil {
+		n, _ := strconv.Atoi(m[2])
+		return chapterWord(m[1]) + " " + strconv.Itoa(n)
+	}
+	return ""
+}

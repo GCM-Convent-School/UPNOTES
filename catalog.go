@@ -63,7 +63,21 @@ func (a *App) adminCatalog(w http.ResponseWriter, r *http.Request) {
 	for c, m := range pairs {
 		by[c] = keys(m)
 	}
-	writeJSON(w, 200, map[string]any{"classes": keys(classes), "subjects": keys(subjects), "by_class": by, "standard": stdSubjects})
+	chapters := map[string][]string{} // "Class 10|Science" -> chapters
+	if rows, err := a.db.Query(`SELECT class_name,subject,chapter FROM chapters`); err == nil {
+		for rows.Next() {
+			var c, s, ch string
+			if rows.Scan(&c, &s, &ch) == nil {
+				chapters[c+"|"+s] = append(chapters[c+"|"+s], ch)
+			}
+		}
+		rows.Close()
+		for k := range chapters {
+			v := chapters[k]
+			sort.Slice(v, func(i, j int) bool { return naturalLess(v[i], v[j]) })
+		}
+	}
+	writeJSON(w, 200, map[string]any{"classes": keys(classes), "subjects": keys(subjects), "by_class": by, "standard": stdSubjects, "chapters": chapters})
 }
 
 // adminCatalogAdd adds a class, or a subject under a class (any signed-in admin may).
@@ -71,14 +85,24 @@ func (a *App) adminCatalogAdd(w http.ResponseWriter, r *http.Request) {
 	if !a.adminOK(w, r) {
 		return
 	}
-	var in struct{ Class, Subject string }
+	var in struct{ Class, Subject, Chapter string }
 	if !readJSON(w, r, &in, 1024) {
 		return
 	}
-	class, subject := normClass(in.Class), normSubject(in.Subject)
+	class, subject, chapter := normClass(in.Class), normSubject(in.Subject), normChapter(in.Chapter)
 	if class == "" {
 		jerr(w, 400, "enter a class, for example 10 or Class 10")
 		return
+	}
+	if chapter != "" && subject == "" {
+		jerr(w, 400, "choose a subject for the chapter")
+		return
+	}
+	if chapter != "" { // chapter folders live under Type (Class Notes, ...), so the Drive folder appears with the first upload
+		if _, err := a.db.Exec(`INSERT OR IGNORE INTO chapters(class_name,subject,chapter) VALUES(?,?,?)`, class, subject, chapter); err != nil {
+			jerr(w, 500, "could not save")
+			return
+		}
 	}
 	if _, err := a.db.Exec(`INSERT OR IGNORE INTO catalog(class_name,subject) VALUES(?,?)`, class, subject); err != nil {
 		jerr(w, 500, "could not save")
@@ -100,5 +124,5 @@ func (a *App) adminCatalogAdd(w http.ResponseWriter, r *http.Request) {
 		}
 		inDrive = true
 	}
-	writeJSON(w, 201, map[string]any{"class": class, "subject": subject, "drive": inDrive})
+	writeJSON(w, 201, map[string]any{"class": class, "subject": subject, "chapter": chapter, "drive": inDrive})
 }
