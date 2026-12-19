@@ -202,7 +202,7 @@ func (a *App) uploadToDrive(ctx context.Context, src io.Reader, size int64, file
 	}
 	c := a.driveClient()
 	root := a.db.getSetting("google_folder_id")
-	label := materialLabels[typ]
+	label := typeLabel(typ)
 	cur := root
 	segs := []string{class, subject, label}
 	if chapter != "" {

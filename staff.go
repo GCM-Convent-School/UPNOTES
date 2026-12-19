@@ -298,7 +298,7 @@ func (a *App) adminUpload(w http.ResponseWriter, r *http.Request) {
 		} else {
 			id, err = a.storeUpload(f, fh.Filename, title, fc, fs, ft, fch)
 		}
-		where := fc + " › " + fs + " › " + materialLabels[ft]
+		where := fc + " › " + fs + " › " + typeLabel(ft)
 		if fch != "" {
 			where += " › " + fch
 			if err == nil {

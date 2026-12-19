@@ -66,16 +66,16 @@
 
     <section data-panel="settings" class="panel" hidden>
       <h2 style="margin-top:0">Settings</h2>
-      <h3>Headings</h3>
-      <p style="color:var(--mute);margin-top:0">Rename the three headings used to organise notes. They change on this admin panel and on the student portal's filters. Leave a box empty to use the default.</p>
-      <form id="lform" class="aform">
+      <h3>Note types</h3>
+      <p style="color:var(--mute);margin-top:0">The kinds of notes students can filter by, for example Class Notes or Past Papers. Rename any of them, or add your own such as “Chapterwise Notes”. A type you add gets its own folder in Google Drive on the next upload. The four built-in types can be renamed but not deleted. Deleting a type you added moves its notes back to Class Notes.</p>
+      <div id="tlist"></div>
+      <form id="tform" class="aform">
         <div class="grid3">
-          <label class="fld"><span>First heading (default: Class)</span><input id="lcls" maxlength="24" placeholder="Class"></label>
-          <label class="fld"><span>Second heading (default: Subject)</span><input id="lsub" maxlength="24" placeholder="Subject"></label>
-          <label class="fld"><span>Third heading (default: Type)</span><input id="ltype" maxlength="24" placeholder="Type"></label>
+          <label class="fld"><span>Add a new type</span><input id="tnew" maxlength="40" placeholder="e.g. Chapterwise Notes" required></label>
+          <div class="arow" style="align-items:flex-end"><button class="btn pri" type="submit">Add type</button></div>
         </div>
-        <div class="arow"><span id="lmsg"></span><button class="btn pri" type="submit">Save headings</button></div>
       </form>
+      <p id="tmsg"></p>
     </section>
 
     <section data-panel="upload" class="panel" hidden>
@@ -85,13 +85,12 @@
       <form id="uform" class="aform">
         <label class="fld" id="pcfile"><span>PDF file(s)</span><input type="file" id="ufile" accept="application/pdf,.pdf" multiple required></label>
         <div class="grid3">
-          <label class="fld"><span data-lbl="class">Class</span><select id="ucls">
+          <label class="fld"><span>Class</span><select id="ucls">
             <option value="">Auto-detect from file name</option>
             <option>Class 6</option><option>Class 7</option><option>Class 8</option><option>Class 9</option><option>Class 10</option></select></label>
-          <label class="fld"><span data-lbl="subject">Subject</span><input id="usub" list="subList" placeholder="Auto-detect, or e.g. Science" maxlength="40"></label>
-          <label class="fld"><span data-lbl="type">Type</span><select id="utype">
-            <option value="">Auto-detect</option><option value="notes">Class Notes</option><option value="papers">Past Papers</option>
-            <option value="revision">Revision Summaries</option><option value="worksheets">Worksheets</option></select></label>
+          <label class="fld"><span>Subject</span><input id="usub" list="subList" placeholder="Auto-detect, or e.g. Science" maxlength="40"></label>
+          <label class="fld"><span>Type</span><select id="utype">
+            <option value="">Auto-detect</option></select></label>
         </div>
         <label class="fld"><span>Chapter / topic (optional — for chapter-wise notes; auto-detected from names like “Chapter 3”)</span><input id="uchap" list="chList" placeholder="e.g. Chapter 3 or Light — Reflection" maxlength="60"></label>
         <label class="fld"><span>Title (optional — uses the file name if empty; only for a single file)</span><input id="utitle" maxlength="120"></label>
@@ -102,8 +101,8 @@
       <p style="color:var(--mute);margin-top:0">Any admin can add these. Leave Subject empty to add just a class; add a chapter to prepare chapter-wise notes. They appear in the lists above, and the folders are created in Google Drive when it is connected for uploads.</p>
       <form id="cform" class="aform">
         <div class="grid3">
-          <label class="fld"><span data-lbl="class">Class</span><input id="ccls" list="clsList" placeholder="e.g. 7 or Class 7" maxlength="30" required></label>
-          <label class="fld"><span data-lbl="subject" data-suffix=" (optional)">Subject (optional)</span><input id="csub" list="subList" placeholder="e.g. Science" maxlength="40"></label>
+          <label class="fld"><span>Class</span><input id="ccls" list="clsList" placeholder="e.g. 7 or Class 7" maxlength="30" required></label>
+          <label class="fld"><span>Subject (optional)</span><input id="csub" list="subList" placeholder="e.g. Science" maxlength="40"></label>
           <label class="fld"><span>Chapter (optional, needs a subject)</span><input id="cchap" list="chList" placeholder="e.g. Chapter 4" maxlength="60"></label>
           <div class="arow" style="align-items:flex-end"><button class="btn pri" type="submit">Add</button></div>
         </div>

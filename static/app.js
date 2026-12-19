@@ -20,16 +20,27 @@ async function api(url, opts) {
   return r.status === 204 ? null : r.json();
 }
 
-let HEAD = { class: 'Class', subject: 'Subject', type: 'Type' }; // headings admins can rename (Settings tab)
-const allOf = (k, def) => HEAD[k] === { class: 'Class', subject: 'Subject', type: 'Type' }[k] ? def : 'Any ' + HEAD[k].toLowerCase();
 const LABELS = { notes: 'Class Notes', papers: 'Past Papers', revision: 'Revision Summaries', worksheets: 'Worksheets' };
 const ICONS = { notes: '📘', papers: '📝', revision: '💡', worksheets: '✏️' };
+// Types are managed by admins (Settings tab): LABELS is refilled from /api/types before the first page is drawn.
+function paintCounts() { if (counts) document.querySelectorAll('[data-count]').forEach(e => { if (e.dataset.count !== 'notices') e.textContent = counts[e.dataset.count] || ''; }); }
+async function loadTypes() {
+  try {
+    const d = await (await fetch('/api/types')).json();
+    for (const k of Object.keys(LABELS)) delete LABELS[k];
+    for (const t of d.types) LABELS[t.key] = t.label;
+    document.querySelectorAll('.menu a[data-nav^="type:"]').forEach(a => a.remove());
+    const nav = d.types.map(t => h('a', { href: '#/?type=' + t.key, 'data-nav': 'type:' + t.key },
+      h('i', null, ICONS[t.key] || '📑'), h('span', null, t.label === 'Revision Summaries' ? 'Revision' : t.label), h('em', { class: 'count', 'data-count': t.key })));
+    $('#typeTitle').after(...nav);
+    paintCounts();
+  } catch {}
+}
 const S = {
   type: sessionStorage.getItem('gcm_type') || '',
   sort: localStorage.getItem('gcm_sort') || 'name',
   view: localStorage.getItem('gcm_view') || 'grid',
 };
-if (!LABELS[S.type]) S.type = '';
 if (!['name', 'new', 'popular'].includes(S.sort)) S.sort = 'name';
 if (!['grid', 'list'].includes(S.view)) S.view = 'grid';
 const app = $('#app');
@@ -425,11 +436,11 @@ async function pageLibrary(f, rid) {
   const parts = [f.class, f.subject, f.type ? LABELS[f.type] : '', f.q ? `“${f.q}”` : ''].filter(Boolean);
   out.push(h('div', { class: 'page-head' },
     h('h1', null, dashboard ? greeting() : parts.join(' · ') || 'Results'),
-    h('p', null, dashboard ? `Pick a ${HEAD.class.toLowerCase()}, ${HEAD.subject.toLowerCase()} or ${HEAD.type.toLowerCase()} to find your notes.` : `${d.total} ${d.total === 1 ? 'document' : 'documents'} found`)));
+    h('p', null, dashboard ? 'Pick a class, subject or type to find your notes.' : `${d.total} ${d.total === 1 ? 'document' : 'documents'} found`)));
   out.push(h('div', { class: 'blocks' },
-    dropdown({ key: 'class', label: HEAD.class, icon: '🎒', color: 'purple', allLabel: allOf('class', 'All classes'), options: classes, value: f.class }),
-    dropdown({ key: 'subject', label: HEAD.subject, icon: '🧪', color: 'yellow', allLabel: allOf('subject', 'All subjects'), options: subjects, value: f.subject }),
-    dropdown({ key: 'type', label: HEAD.type, icon: '📚', color: 'blue', allLabel: allOf('type', 'All types'), options: types, value: f.type })));
+    dropdown({ key: 'class', label: 'Class', icon: '🎒', color: 'purple', allLabel: 'All classes', options: classes, value: f.class }),
+    dropdown({ key: 'subject', label: 'Subject', icon: '🧪', color: 'yellow', allLabel: 'All subjects', options: subjects, value: f.subject }),
+    dropdown({ key: 'type', label: 'Type', icon: '📚', color: 'blue', allLabel: 'All types', options: types, value: f.type })));
 
   const clear = () => { $('#q').value = ''; history.replaceState(null, '', '#/'); route(true); };
   const sortSel = h('select', { 'aria-label': 'Sort', onchange: e => setFilters({ sort: e.target.value }) },
@@ -727,10 +738,10 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') menu(false);
 window.addEventListener('hashchange', () => { menu(false); route(); });
 api('/api/home').then(d => {
   libTotal = d.files; counts = d.counts;
-  document.querySelectorAll('[data-count]').forEach(e => { if (e.dataset.count !== 'notices') e.textContent = d.counts[e.dataset.count] || ''; });
+  paintCounts();
   updateSideProg();
 }).catch(() => {});
 fetchNotices().then(l => setNoticeCount(l.length));
 try { localStorage.removeItem('gcm_progress'); } catch {} // old browser-only progress is replaced by account progress
 updateSavedCount();
-Promise.all([loadMe(), fetch('/api/labels').then(r => r.json()).then(l => { HEAD = { ...HEAD, ...l }; }).catch(() => {})]).then(() => route());
+Promise.all([loadMe(), loadTypes()]).then(() => { if (!LABELS[S.type]) S.type = ''; route(); });

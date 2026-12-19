@@ -81,6 +81,7 @@ func openDB(path string) (*DB, error) {
 		d.Close()
 		return nil, err
 	}
+	db.loadTypes()
 	return db, nil
 }
 

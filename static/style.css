@@ -407,3 +407,5 @@ a.btn{text-decoration:none}
 .pill-btn,.pill-link{white-space:nowrap;flex:none}
 .searchbox{min-width:0}.topbar{gap:8px}
 @media(max-width:480px){.searchbox{padding:0 12px}.acct>.pill-btn:only-child{padding:10px 12px}}
+
+.badge[class*=" b-c-"]{background:var(--navy-tint);color:var(--navy);border:1px solid var(--navy-border)}

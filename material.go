@@ -6,14 +6,6 @@ import (
 	"unicode"
 )
 
-// Material types shown in the portal.
-var materialLabels = map[string]string{
-	"notes":      "Class Notes",
-	"papers":     "Past Papers",
-	"revision":   "Revision Summaries",
-	"worksheets": "Worksheets",
-}
-
 var materialRules = []struct {
 	kind string
 	keys []string
@@ -26,6 +18,16 @@ var materialRules = []struct {
 func detectMaterial(name, folderPath string) string {
 	n := strings.ToLower(name)
 	p := strings.ToLower(folderPath)
+	// a folder or file named after a type (e.g. "Chapterwise Notes", or a renamed built-in) belongs to it
+	for _, t := range typeList() {
+		if t.Key == "notes" {
+			continue
+		}
+		l := strings.ToLower(t.Label)
+		if strings.Contains(n, l) || strings.Contains(p, l) {
+			return t.Key
+		}
+	}
 	for _, text := range []string{n, p} {
 		for _, r := range materialRules {
 			for _, k := range r.keys {

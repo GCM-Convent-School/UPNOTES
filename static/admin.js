@@ -124,7 +124,38 @@ $('#nform').addEventListener('submit', async e => {
 });
 
 /* ----- uploads ----- */
-const TYPES = { notes: 'Class Notes', papers: 'Past Papers', revision: 'Revision Summaries', worksheets: 'Worksheets' };
+const TYPES = { notes: 'Class Notes', papers: 'Past Papers', revision: 'Revision Summaries', worksheets: 'Worksheets' }; // refilled from /api/types
+let typeList = [];
+async function loadTypes() {
+  try {
+    const d = await (await fetch('/api/types')).json();
+    typeList = d.types;
+    for (const k of Object.keys(TYPES)) delete TYPES[k];
+    for (const t of d.types) TYPES[t.key] = t.label;
+    const sel = $('#utype'), keep = sel.value;
+    sel.replaceChildren(el('option', { value: '' }, 'Auto-detect'), ...d.types.map(t => el('option', { value: t.key }, t.label)));
+    sel.value = TYPES[keep] ? keep : '';
+    const box = $('#tlist'); box.replaceChildren();
+    for (const t of d.types) {
+      const inp = el('input', { value: t.label, maxLength: 40, 'aria-label': 'Type name', style: 'flex:1;min-width:0' });
+      const row = el('div', { className: 'arow', style: 'margin:6px 0;gap:8px' }, inp,
+        el('button', { className: 'btn pri', onclick: () => saveType('PUT', '/api/admin/types/' + t.key, { label: inp.value }, `✓ Saved “${inp.value.trim()}”.`) }, 'Save'),
+        t.builtin ? el('small', { style: 'color:var(--mute);min-width:60px' }, 'built-in')
+          : el('button', { className: 'btn', onclick: () => confirm(`Delete “${t.label}”? Its notes move back to Class Notes.`) && saveType('DELETE', '/api/admin/types/' + t.key, null, '✓ Deleted.') }, 'Delete'));
+      box.append(row);
+    }
+  } catch {}
+}
+async function saveType(method, path, body, okMsg) {
+  const m = $('#tmsg'); m.className = ''; m.textContent = 'Saving…';
+  try { await call(path, method, body); m.className = 'ok'; m.textContent = okMsg; await loadTypes(); }
+  catch (x) { m.className = 'err'; m.textContent = '⚠ ' + x.message; }
+}
+$('#tform').addEventListener('submit', async e => {
+  e.preventDefault(); await saveType('POST', '/api/admin/types', { label: $('#tnew').value }, '✓ Type added. Pick it when uploading.');
+  if ($('#tmsg').className === 'ok') $('#tnew').value = '';
+});
+loadTypes();
 const fmtSize = b => b < 1048576 ? Math.max(1, Math.round(b / 1024)) + ' KB' : (b / 1048576).toFixed(1) + ' MB';
 async function loadUploads() {
   try {
@@ -358,24 +389,3 @@ function googleReturn() { // back from Google: #google-ok=… or #google-error=�
 }
 
 start().then(() => { if (!$('#dash').hidden) { googleReturn(); } });
-
-/* ----- settings: custom headings ----- */
-async function loadLabels() {
-  try {
-    const l = await (await fetch('/api/labels')).json();
-    document.querySelectorAll('[data-lbl]').forEach(n => { n.textContent = (l[n.dataset.lbl] || n.textContent) + (n.dataset.suffix || ''); });
-    const d = { class: 'Class', subject: 'Subject', type: 'Type' };
-    $('#lcls').value = l.class === d.class ? '' : l.class;
-    $('#lsub').value = l.subject === d.subject ? '' : l.subject;
-    $('#ltype').value = l.type === d.type ? '' : l.type;
-  } catch {}
-}
-$('#lform').addEventListener('submit', async e => {
-  e.preventDefault();
-  const m = $('#lmsg'); m.className = ''; m.textContent = 'Saving…';
-  try {
-    await call('/api/admin/labels', 'PUT', { class: $('#lcls').value, subject: $('#lsub').value, type: $('#ltype').value });
-    await loadLabels(); m.className = 'ok'; m.textContent = '✓ Saved. Students see the new headings after they refresh.';
-  } catch (x) { m.className = 'err'; m.textContent = '⚠ ' + x.message; }
-});
-loadLabels();

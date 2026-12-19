@@ -70,7 +70,7 @@ func (a *App) toItem(r *http.Request, n Node) APIItem {
 		return it
 	}
 	base := a.baseURL(r)
-	mat, label := n.Material, materialLabels[n.Material]
+	mat, label := n.Material, typeLabel(n.Material)
 	view, dl := base+"/files/"+n.ID+"/view", base+"/files/"+n.ID+"/download"
 	it.Material, it.MaterialLabel = &mat, &label
 	it.SizeBytes, it.Views, it.Downloads = &n.Size, &n.Views, &n.Downloads
@@ -336,8 +336,8 @@ func (a *App) v1Stats(w http.ResponseWriter, r *http.Request) {
 func (a *App) v1Types(w http.ResponseWriter, r *http.Request) {
 	counts := a.db.materialCounts()
 	out := []map[string]any{}
-	for _, k := range []string{"notes", "papers", "revision", "worksheets"} {
-		out = append(out, map[string]any{"id": k, "label": materialLabels[k], "count": counts[k]})
+	for _, t := range typeList() {
+		out = append(out, map[string]any{"id": t.Key, "label": t.Label, "count": counts[t.Key]})
 	}
 	apiOK(w, out, nil)
 }
