@@ -148,6 +148,9 @@ async function loadCatalog() { // classes / subjects that exist or were added he
   try {
     const c = await call('/api/admin/catalog');
     $('#clsList').replaceChildren(...c.classes.map(n => el('option', { value: n })));
+    const sel = $('#ucls'), keep = sel.value, have = new Set([...sel.options].map(o => o.value));
+    for (const n of c.classes) if (!have.has(n)) sel.append(el('option', {}, n)); // classes added by admins (e.g. Class 11) join the dropdown
+    sel.value = keep;
     $('#subList').replaceChildren(...c.subjects.map(n => el('option', { value: n })));
     const box = $('#cat'); box.replaceChildren();
     if (!c.classes.length) box.append(el('small', { style: 'color:var(--mute)' }, 'No classes yet. Add one above, or just upload notes and they are filed automatically.'));

@@ -70,7 +70,9 @@
       <form id="uform" class="aform">
         <label class="fld" id="pcfile"><span>PDF file(s)</span><input type="file" id="ufile" accept="application/pdf,.pdf" multiple required></label>
         <div class="grid3">
-          <label class="fld"><span>Class</span><input id="ucls" list="clsList" placeholder="Auto-detect from file name, or e.g. 10" maxlength="30"></label>
+          <label class="fld"><span>Class</span><select id="ucls">
+            <option value="">Auto-detect from file name</option>
+            <option>Class 6</option><option>Class 7</option><option>Class 8</option><option>Class 9</option><option>Class 10</option></select></label>
           <label class="fld"><span>Subject</span><input id="usub" list="subList" placeholder="Auto-detect, or e.g. Science" maxlength="40"></label>
           <label class="fld"><span>Type</span><select id="utype">
             <option value="">Auto-detect</option><option value="notes">Class Notes</option><option value="papers">Past Papers</option>
