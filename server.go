@@ -70,6 +70,8 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("GET /api/me/progress", a.authed(a.getProgress))
 	mux.HandleFunc("PUT /api/me/progress/{id}", a.authed(a.putProgress))
 	mux.HandleFunc("GET /api/notices", a.publicNotices)
+	mux.HandleFunc("GET /api/labels", a.publicLabels)
+	mux.HandleFunc("PUT /api/admin/labels", a.adminSetLabels)
 	mux.HandleFunc("GET /api/admin/notices", a.adminListNotices)
 	mux.HandleFunc("POST /api/admin/notices", a.adminAddNotice)
 	mux.HandleFunc("DELETE /api/admin/notices/{id}", a.adminDeleteNotice)

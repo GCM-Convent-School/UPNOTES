@@ -349,3 +349,24 @@ function googleReturn() { // back from Google: #google-ok=… or #google-error=�
 }
 
 start().then(() => { if (!$('#dash').hidden) { googleReturn(); } });
+
+/* ----- settings: custom headings ----- */
+async function loadLabels() {
+  try {
+    const l = await (await fetch('/api/labels')).json();
+    document.querySelectorAll('[data-lbl]').forEach(n => { n.textContent = (l[n.dataset.lbl] || n.textContent) + (n.dataset.suffix || ''); });
+    const d = { class: 'Class', subject: 'Subject', type: 'Type' };
+    $('#lcls').value = l.class === d.class ? '' : l.class;
+    $('#lsub').value = l.subject === d.subject ? '' : l.subject;
+    $('#ltype').value = l.type === d.type ? '' : l.type;
+  } catch {}
+}
+$('#lform').addEventListener('submit', async e => {
+  e.preventDefault();
+  const m = $('#lmsg'); m.className = ''; m.textContent = 'Saving…';
+  try {
+    await call('/api/admin/labels', 'PUT', { class: $('#lcls').value, subject: $('#lsub').value, type: $('#ltype').value });
+    await loadLabels(); m.className = 'ok'; m.textContent = '✓ Saved. Students see the new headings after they refresh.';
+  } catch (x) { m.className = 'err'; m.textContent = '⚠ ' + x.message; }
+});
+loadLabels();

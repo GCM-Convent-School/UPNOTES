@@ -45,6 +45,7 @@
       <button data-tab="students">🎓 Students</button>
       <button data-tab="sync">🔄 Drive sync</button>
       <button data-tab="staff" id="staffTab" hidden>👩‍🏫 Teachers</button>
+      <button data-tab="settings">⚙️ Settings</button>
     </nav>
 
     <section data-panel="notices" class="panel">
@@ -63,6 +64,20 @@
       <div id="nlist"></div>
     </section>
 
+    <section data-panel="settings" class="panel" hidden>
+      <h2 style="margin-top:0">Settings</h2>
+      <h3>Headings</h3>
+      <p style="color:var(--mute);margin-top:0">Rename the three headings used to organise notes. They change on this admin panel and on the student portal's filters. Leave a box empty to use the default.</p>
+      <form id="lform" class="aform">
+        <div class="grid3">
+          <label class="fld"><span>First heading (default: Class)</span><input id="lcls" maxlength="24" placeholder="Class"></label>
+          <label class="fld"><span>Second heading (default: Subject)</span><input id="lsub" maxlength="24" placeholder="Subject"></label>
+          <label class="fld"><span>Third heading (default: Type)</span><input id="ltype" maxlength="24" placeholder="Type"></label>
+        </div>
+        <div class="arow"><span id="lmsg"></span><button class="btn pri" type="submit">Save headings</button></div>
+      </form>
+    </section>
+
     <section data-panel="upload" class="panel" hidden>
       <h2 style="margin-top:0">Upload notes</h2>
       <p style="color:var(--mute);margin-top:0">PDF files only (up to 25 MB each). Leave class, subject and type blank to file them automatically from the file name (e.g. “Class 9 Maths worksheet 2.pdf”). Folders are created in your Drive as needed; anything unrecognised goes to Unsorted › General.</p>
@@ -70,11 +85,11 @@
       <form id="uform" class="aform">
         <label class="fld" id="pcfile"><span>PDF file(s)</span><input type="file" id="ufile" accept="application/pdf,.pdf" multiple required></label>
         <div class="grid3">
-          <label class="fld"><span>Class</span><select id="ucls">
+          <label class="fld"><span data-lbl="class">Class</span><select id="ucls">
             <option value="">Auto-detect from file name</option>
             <option>Class 6</option><option>Class 7</option><option>Class 8</option><option>Class 9</option><option>Class 10</option></select></label>
-          <label class="fld"><span>Subject</span><input id="usub" list="subList" placeholder="Auto-detect, or e.g. Science" maxlength="40"></label>
-          <label class="fld"><span>Type</span><select id="utype">
+          <label class="fld"><span data-lbl="subject">Subject</span><input id="usub" list="subList" placeholder="Auto-detect, or e.g. Science" maxlength="40"></label>
+          <label class="fld"><span data-lbl="type">Type</span><select id="utype">
             <option value="">Auto-detect</option><option value="notes">Class Notes</option><option value="papers">Past Papers</option>
             <option value="revision">Revision Summaries</option><option value="worksheets">Worksheets</option></select></label>
         </div>
@@ -86,8 +101,8 @@
       <p style="color:var(--mute);margin-top:0">Any admin can add these. Leave Subject empty to add just a class. They appear in the lists above, and the folders are created in Google Drive when it is connected for uploads.</p>
       <form id="cform" class="aform">
         <div class="grid3">
-          <label class="fld"><span>Class</span><input id="ccls" list="clsList" placeholder="e.g. 7 or Class 7" maxlength="30" required></label>
-          <label class="fld"><span>Subject (optional)</span><input id="csub" list="subList" placeholder="e.g. Science" maxlength="40"></label>
+          <label class="fld"><span data-lbl="class">Class</span><input id="ccls" list="clsList" placeholder="e.g. 7 or Class 7" maxlength="30" required></label>
+          <label class="fld"><span data-lbl="subject" data-suffix=" (optional)">Subject (optional)</span><input id="csub" list="subList" placeholder="e.g. Science" maxlength="40"></label>
           <div class="arow" style="align-items:flex-end"><button class="btn pri" type="submit">Add</button></div>
         </div>
         <span id="cmsg"></span>
