@@ -429,9 +429,12 @@ func (a *App) adminListNotices(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) adminAddNotice(w http.ResponseWriter, r *http.Request) {
-	if !a.adminOK(w, r) {
-		return
+	if a.adminOK(w, r) {
+		a.addNotice(w, r)
 	}
+}
+
+func (a *App) addNotice(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Title, Body, Expires string
 		Pinned               bool
@@ -476,9 +479,12 @@ func (a *App) adminAddNotice(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) adminDeleteNotice(w http.ResponseWriter, r *http.Request) {
-	if !a.adminOK(w, r) {
-		return
+	if a.adminOK(w, r) {
+		a.deleteNotice(w, r)
 	}
+}
+
+func (a *App) deleteNotice(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		jerr(w, 400, "bad id")
@@ -489,9 +495,12 @@ func (a *App) adminDeleteNotice(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) adminPinNotice(w http.ResponseWriter, r *http.Request) {
-	if !a.adminOK(w, r) {
-		return
+	if a.adminOK(w, r) {
+		a.pinNotice(w, r)
 	}
+}
+
+func (a *App) pinNotice(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		jerr(w, 400, "bad id")
@@ -516,7 +525,7 @@ func (a *App) adminStudents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := a.db.Query(`SELECT u.id,u.username,u.name,u.class_name,u.created,u.last_seen,
- (SELECT COUNT(*) FROM progress p WHERE p.user_id=u.id AND p.done=1) FROM users u ORDER BY u.created DESC LIMIT 1000`)
+ (SELECT COUNT(*) FROM progress p WHERE p.user_id=u.id AND p.done=1) FROM users u WHERE u.role='student' ORDER BY u.created DESC LIMIT 1000`)
 	if err != nil {
 		jerr(w, 500, "database error")
 		return
@@ -550,7 +559,7 @@ func (a *App) adminResetPassword(w http.ResponseWriter, r *http.Request) {
 		pw[i] = alphabet[int(x)%len(alphabet)]
 	}
 	var exists int
-	if err := a.db.QueryRow(`SELECT COUNT(*) FROM users WHERE id=?`, id).Scan(&exists); err != nil || exists == 0 {
+	if err := a.db.QueryRow(`SELECT COUNT(*) FROM users WHERE id=? AND role='student'`, id).Scan(&exists); err != nil || exists == 0 {
 		jerr(w, 404, "student not found")
 		return
 	}
@@ -571,9 +580,14 @@ func (a *App) adminDeleteStudent(w http.ResponseWriter, r *http.Request) {
 		jerr(w, 400, "bad id")
 		return
 	}
+	var exists int
+	if err := a.db.QueryRow(`SELECT COUNT(*) FROM users WHERE id=? AND role='student'`, id).Scan(&exists); err != nil || exists == 0 {
+		jerr(w, 404, "student not found")
+		return
+	}
 	a.db.Exec(`DELETE FROM progress WHERE user_id=?`, id)
 	a.db.Exec(`DELETE FROM sessions WHERE user_id=?`, id)
-	a.db.Exec(`DELETE FROM users WHERE id=?`, id)
+	a.db.Exec(`DELETE FROM users WHERE id=? AND role='student'`, id)
 	w.WriteHeader(http.StatusNoContent)
 }
 

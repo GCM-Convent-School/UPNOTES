@@ -118,7 +118,9 @@ $('#nform').addEventListener('submit', async e => {
 });
 
 /* ----- uploads ----- */
-const TYPES = { notes: 'Class Notes', papers: 'Past Papers', revision: 'Revision Summaries', worksheets: 'Worksheets' };
+const TYPES = { notes: 'Class Notes', papers: 'Past Papers', revision: 'Revision Summaries', worksheets: 'Worksheets', qbank: 'Question Bank' };
+const LEVELS = { '': 'Difficulty: not set', easy: 'Easy', medium: 'Medium', hard: 'Hard' };
+const details = f => [f.year || '', f.difficulty ? LEVELS[f.difficulty] : '', f.author ? '✍ ' + f.author : ''].filter(Boolean).map(x => ' · ' + x).join('');
 const fmtSize = b => b < 1048576 ? Math.max(1, Math.round(b / 1024)) + ' KB' : (b / 1048576).toFixed(1) + ' MB';
 async function loadUploads() {
   try {
@@ -126,7 +128,7 @@ async function loadUploads() {
     if (!d.items.length) box.append(el('p', { style: 'color:var(--mute)' }, 'Nothing uploaded yet.'));
     for (const u of d.items) {
       box.append(el('div', { className: 'nrow' },
-        el('div', { className: 'ntxt' }, el('b', {}, u.name), el('p', {}, `${u.drive ? '☁️ Drive' : '💾 Portal'} · ${u.class} · ${u.subject} · ${TYPES[u.type] || u.type} · ${fmtSize(u.size)} · ${u.modified.slice(0, 10)} · 👁 ${u.views} ⬇ ${u.downloads}`)),
+        el('div', { className: 'ntxt' }, el('b', {}, u.name), el('p', {}, `${u.drive ? '☁️ Drive' : '💾 Portal'} · ${u.class} · ${u.subject} · ${TYPES[u.type] || u.type}${details(u)} · ${fmtSize(u.size)} · ${u.modified.slice(0, 10)} · 👁 ${u.views} ⬇ ${u.downloads}`)),
         el('a', { className: 'btn', href: '/#/read/' + encodeURIComponent(u.id), target: '_blank', rel: 'noopener' }, 'Open'),
         el('button', { className: 'btn', onclick: async () => {
           const nn = prompt('New file name:', u.name.replace(/\.pdf$/i, '')); if (nn === null || !nn.trim()) return;
@@ -140,14 +142,18 @@ async function loadUploads() {
     const f = await (await fetch('/api/explore?limit=1')).json();
     $('#clsList').replaceChildren(...f.facets.classes.map(c => el('option', { value: c.name })));
     $('#subList').replaceChildren(...f.facets.subjects.map(c => el('option', { value: c.name })));
+    $('#authList').replaceChildren(...f.facets.authors.map(c => el('option', { value: c.name })));
   } catch {}
 }
+const syncYear = () => { const paper = $('#utype').value === 'papers'; $('#uyearbox').hidden = !paper; $('#uyear').required = paper; $('#uyear').max = new Date().getFullYear() + 1; };
+$('#utype').addEventListener('change', syncYear); syncYear();
 $('#uform').addEventListener('submit', async e => {
   e.preventDefault();
   const files = $('#ufile').files; if (!files.length) return;
   const fd = new FormData();
   for (const f of files) fd.append('file', f);
   fd.append('class', $('#ucls').value); fd.append('subject', $('#usub').value); fd.append('type', $('#utype').value); fd.append('title', $('#utitle').value);
+  fd.append('year', $('#utype').value === 'papers' ? $('#uyear').value : ''); fd.append('difficulty', $('#udiff').value); fd.append('author', $('#uauthor').value);
   $('#ubtn').disabled = true; $('#umsg').className = ''; $('#umsg').textContent = 'Uploading…';
   try {
     const r = await call('/api/admin/uploads', 'POST', null, fd);
@@ -177,16 +183,24 @@ function libRow(f) {
   const sub = el('input', { value: f.subject, placeholder: 'Subject', maxLength: 40, style: 'width:100%' });
   sub.setAttribute('list', 'subList');
   const typ = el('select', { style: 'width:100%' }, ...Object.entries(TYPES).map(([v, l]) => el('option', { value: v, selected: v === f.type }, l)));
+  const yr = el('input', { type: 'number', min: 1990, max: new Date().getFullYear() + 1, value: f.year || '', placeholder: 'Year', 'aria-label': 'Year of the paper', style: 'width:100%' });
+  const diff = el('select', { 'aria-label': 'Difficulty', style: 'width:100%' }, ...Object.entries(LEVELS).map(([v, l]) => el('option', { value: v, selected: v === f.difficulty }, l)));
+  const auth = el('input', { value: f.author, placeholder: 'Author', maxLength: 80, 'aria-label': 'Author', style: 'width:100%' });
+  auth.setAttribute('list', 'authList');
+  const showYear = () => { yr.hidden = typ.value !== 'papers'; };
+  typ.addEventListener('change', showYear); showYear();
   const msg = el('small', { style: 'color:var(--mute)' }, f.manual ? '✎ set by you' : f.upload ? 'uploaded' : (f.class && f.subject ? 'auto-detected' : '⚠ needs class / subject'));
   const save = el('button', { className: 'btn pri', onclick: async () => {
     save.disabled = true;
-    try { const r = await call('/api/admin/library/' + f.id, 'PUT', { class: cls.value, subject: sub.value, type: typ.value, name: nm.value });
+    try { const r = await call('/api/admin/library/' + f.id, 'PUT', { class: cls.value, subject: sub.value, type: typ.value, name: nm.value,
+      difficulty: diff.value, author: auth.value, ...(typ.value === 'papers' ? { year: Number(yr.value) || 0 } : {}) });
       msg.textContent = r.renamed_in_drive ? '✓ saved · renamed in Google Drive too' : '✓ saved'; msg.className = 'ok'; msg.style.color = ''; }
     catch (x) { msg.textContent = '⚠ ' + x.message; msg.className = 'err'; msg.style.color = ''; }
     save.disabled = false;
   } }, 'Save');
   return el('div', { className: 'librow' }, el('div', { className: 'ntxt' }, nm, msg),
-    el('div', { className: 'lfields' }, cls, sub, typ, save));
+    el('div', { className: 'lfields' }, cls, sub, typ, save),
+    el('div', { className: 'lfields lextra' }, diff, auth, yr));
 }
 $('#lq').addEventListener('input', () => { clearTimeout(ltimer); ltimer = setTimeout(() => loadLibrary(true), 300); });
 $('#lf').onchange = () => loadLibrary(true);
@@ -207,6 +221,37 @@ async function loadStudents() {
     }
   } catch {}
 }
+
+/* ----- API tokens ----- */
+async function loadTokens() {
+  try {
+    const d = await call('/api/admin/tokens'); const tb = $('#toks'); tb.replaceChildren();
+    if (!d.items.length) tb.append(el('tr', {}, el('td', { colSpan: 7, style: 'color:var(--mute)' }, 'No tokens yet.')));
+    for (const t of d.items) {
+      const expired = t.expires && t.expires < new Date().toISOString();
+      tb.append(el('tr', {}, el('td', {}, t.name), el('td', {}, t.prefix + '…'), el('td', {}, t.scope === 'write' ? 'Read & write' : 'Read only'),
+        el('td', {}, t.created_by + ' · ' + t.created.slice(0, 10)), el('td', {}, (t.last_used || 'never').replace('T', ' ').replace('Z', '')),
+        el('td', { className: expired ? 'err' : '' }, t.expires ? t.expires.slice(0, 10) + (expired ? ' (expired)' : '') : 'never'),
+        el('td', {}, el('button', { className: 'btn', onclick: async () => {
+          if (!confirm(`Revoke "${t.name}"? The app using it stops working immediately.`)) return;
+          try { await call('/api/admin/tokens/' + t.id, 'DELETE'); $('#tnew').hidden = true; $('#tval').value = ''; loadTokens(); } catch (x) { alert(x.message); }
+        } }, 'Revoke'))));
+    }
+  } catch {}
+}
+$('#tform').addEventListener('submit', async e => {
+  e.preventDefault(); $('#tmsg').className = ''; $('#tmsg').textContent = '';
+  try {
+    const r = await call('/api/admin/tokens', 'POST', { name: $('#tname').value, scope: $('#tscope').value, days: Number($('#tdays').value) });
+    e.target.reset(); $('#tval').value = r.token; $('#tnew').hidden = false; $('#tval').select(); loadTokens();
+  } catch (x) { $('#tmsg').className = 'err'; $('#tmsg').textContent = '⚠ ' + x.message; }
+});
+$('#tcopy').onclick = async () => {
+  $('#tval').select();
+  try { await navigator.clipboard.writeText($('#tval').value); $('#tcopy').textContent = 'Copied ✓'; } catch { $('#tcopy').textContent = 'Press Ctrl/⌘+C'; }
+  setTimeout(() => { $('#tcopy').textContent = 'Copy'; }, 2000);
+};
+document.querySelector('[data-tab=api]').addEventListener('click', loadTokens);
 
 /* ----- sync ----- */
 $('#sync').onclick = async () => {

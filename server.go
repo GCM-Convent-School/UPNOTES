@@ -81,6 +81,9 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("POST /api/admin/uploads", a.adminUpload)
 	mux.HandleFunc("DELETE /api/admin/uploads/{id}", a.adminDeleteUpload)
 	mux.HandleFunc("GET /api/admin/me", a.adminMe)
+	mux.HandleFunc("GET /api/admin/tokens", a.adminListTokens)
+	mux.HandleFunc("POST /api/admin/tokens", a.adminCreateToken)
+	mux.HandleFunc("DELETE /api/admin/tokens/{id}", a.adminRevokeToken)
 	mux.HandleFunc("GET /api/admin/library", a.adminLibrary)
 	mux.HandleFunc("PUT /api/admin/library/{id}", a.adminAssign)
 	mux.HandleFunc("GET /api/admin/google", a.googleStatus)
@@ -391,7 +394,9 @@ func clip(s string) string { return truncateUTF8(strings.TrimSpace(s), 80) }
 // filterOpts reads the shared filter query parameters (q, type, class, subject, date).
 func filterOpts(r *http.Request) ListOpts {
 	q := r.URL.Query()
-	return ListOpts{Q: truncateUTF8(q.Get("q"), 100), Type: validType(q.Get("type")),
+	year, _ := parseYear(q.Get("year"))
+	level, _ := parseDifficulty(q.Get("difficulty"))
+	return ListOpts{Year: year, Difficulty: level, Author: clip(q.Get("author")), Q: truncateUTF8(q.Get("q"), 100), Type: validType(q.Get("type")),
 		Class: clip(q.Get("class")), Subject: clip(q.Get("subject")), Since: dateSince(q.Get("date"))}
 }
 

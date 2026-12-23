@@ -2,7 +2,6 @@ package main
 
 import (
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"net"
 	"net/http"
@@ -32,6 +31,9 @@ type APIItem struct {
 	ItemCount     *int    `json:"item_count"`
 	ViewURL       *string `json:"view_url"`
 	DownloadURL   *string `json:"download_url"`
+	Year          *int    `json:"year"`
+	Difficulty    *string `json:"difficulty"`
+	Author        *string `json:"author"`
 }
 
 type pageMeta struct {
@@ -74,6 +76,15 @@ func (a *App) toItem(r *http.Request, n Node) APIItem {
 	view, dl := base+"/files/"+n.ID+"/view", base+"/files/"+n.ID+"/download"
 	it.Material, it.MaterialLabel = &mat, &label
 	it.SizeBytes, it.Views, it.Downloads = &n.Size, &n.Views, &n.Downloads
+	if n.Year != 0 {
+		it.Year = &n.Year
+	}
+	if n.Difficulty != "" {
+		it.Difficulty = &n.Difficulty
+	}
+	if n.Author != "" {
+		it.Author = &n.Author
+	}
 	if n.Modified != "" {
 		it.ModifiedAt = &n.Modified
 	}
@@ -187,37 +198,13 @@ func (a *App) clientIP(r *http.Request) string {
 	return host
 }
 
-func (a *App) apiKeyOK(r *http.Request) (string, bool) {
-	if len(a.cfg.APIKeys) == 0 {
-		return "", true // keys not configured: read-only API is open, like the student site
-	}
-	k := r.Header.Get("X-API-Key")
-	if k == "" {
-		k, _ = strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	}
-	if k == "" {
-		return "", false
-	}
-	got := sha256.Sum256([]byte(k))
-	ok := false
-	for _, want := range a.cfg.APIKeys {
-		if want == "" {
-			continue
-		}
-		w := sha256.Sum256([]byte(want))
-		if subtle.ConstantTimeCompare(got[:], w[:]) == 1 {
-			ok = true
-		}
-	}
-	return k, ok
-}
-
-// v1 wraps a handler with API-key auth and rate limiting.
-func (a *App) v1(h http.HandlerFunc, needKey bool) http.HandlerFunc {
+// v1 wraps a handler with token auth and rate limiting. scope is "" (public), scopeRead or scopeWrite.
+func (a *App) v1(h http.HandlerFunc, scope string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := "ip:" + a.clientIP(r)
-		if needKey {
-			k, ok := a.apiKeyOK(r)
+		if scope != "" {
+			k := requestKey(r)
+			have, ok := a.tokenScope(k)
 			if !ok {
 				if a.limits != nil {
 					if allowed, _, reset := a.limits.allow("authfail:" + a.clientIP(r)); !allowed {
@@ -227,13 +214,15 @@ func (a *App) v1(h http.HandlerFunc, needKey bool) http.HandlerFunc {
 					}
 				}
 				time.Sleep(300 * time.Millisecond)
-				apiErr(w, 401, "unauthorized", "missing or invalid API key (send X-API-Key header)")
+				apiErr(w, 401, "unauthorized", "missing, invalid or expired API token (send X-API-Key header)")
 				return
 			}
-			if k != "" {
-				s := sha256.Sum256([]byte(k))
-				id = "key:" + hex.EncodeToString(s[:6])
+			if scope == scopeWrite && have != scopeWrite {
+				apiErr(w, 403, "forbidden", "this token is read-only, create a read & write token in the admin panel")
+				return
 			}
+			s := sha256.Sum256([]byte(k))
+			id = "key:" + hex.EncodeToString(s[:6])
 		}
 		if a.limits != nil {
 			ok, rem, reset := a.limits.allow(id)
@@ -274,7 +263,7 @@ func (a *App) cors(next http.Handler) http.Handler {
 					} else {
 						h.Set("Access-Control-Allow-Origin", origin)
 					}
-					h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+					h.Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
 					h.Set("Access-Control-Allow-Headers", "X-API-Key, Authorization, Content-Type, X-Admin-Token, Range")
 					h.Set("Access-Control-Expose-Headers", "Content-Disposition, Content-Length, Content-Range, X-RateLimit-Remaining, Retry-After")
 					h.Set("Access-Control-Max-Age", "600")
@@ -292,21 +281,22 @@ func (a *App) cors(next http.Handler) http.Handler {
 // ---------- handlers ----------
 
 func (a *App) registerV1(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/v1/health", a.v1(a.v1Health, false))
+	mux.HandleFunc("GET /api/v1/health", a.v1(a.v1Health, ""))
 	mux.HandleFunc("GET /api/v1/openapi.json", a.v1OpenAPI)
 	mux.HandleFunc("GET /api/docs", func(w http.ResponseWriter, r *http.Request) { a.page(w, r, "api-docs.html") })
-	mux.HandleFunc("GET /api/v1/stats", a.v1(a.v1Stats, true))
-	mux.HandleFunc("GET /api/v1/material-types", a.v1(a.v1Types, true))
-	mux.HandleFunc("GET /api/v1/folders/{id}", a.v1(a.v1Folder, true))
-	mux.HandleFunc("GET /api/v1/filters", a.v1(a.v1Filters, true))
-	mux.HandleFunc("GET /api/v1/files", a.v1(a.v1Files, true))
-	mux.HandleFunc("GET /api/v1/files/{id}", a.v1(a.v1File, true))
-	mux.HandleFunc("POST /api/v1/files/{id}/view", a.v1(a.v1CountView, true))
-	mux.HandleFunc("GET /api/v1/trending", a.v1(a.v1Trending, true))
-	mux.HandleFunc("GET /api/v1/recent", a.v1(a.v1Recent, true))
-	mux.HandleFunc("GET /api/v1/notices", a.v1(a.v1Notices, true))
-	mux.HandleFunc("POST /api/v1/sync", a.v1(a.v1Sync, true))
-	mux.HandleFunc("GET /api/v1/sync", a.v1(a.v1SyncStatus, true))
+	mux.HandleFunc("GET /api/v1/stats", a.v1(a.v1Stats, scopeRead))
+	mux.HandleFunc("GET /api/v1/material-types", a.v1(a.v1Types, scopeRead))
+	mux.HandleFunc("GET /api/v1/folders/{id}", a.v1(a.v1Folder, scopeRead))
+	mux.HandleFunc("GET /api/v1/filters", a.v1(a.v1Filters, scopeRead))
+	mux.HandleFunc("GET /api/v1/files", a.v1(a.v1Files, scopeRead))
+	mux.HandleFunc("GET /api/v1/files/{id}", a.v1(a.v1File, scopeRead))
+	mux.HandleFunc("POST /api/v1/files/{id}/view", a.v1(a.v1CountView, scopeRead))
+	mux.HandleFunc("GET /api/v1/trending", a.v1(a.v1Trending, scopeRead))
+	mux.HandleFunc("GET /api/v1/recent", a.v1(a.v1Recent, scopeRead))
+	mux.HandleFunc("GET /api/v1/notices", a.v1(a.v1Notices, scopeRead))
+	mux.HandleFunc("POST /api/v1/sync", a.v1(a.v1Sync, scopeRead))
+	mux.HandleFunc("GET /api/v1/sync", a.v1(a.v1SyncStatus, scopeRead))
+	a.registerV1Write(mux)
 }
 
 func (a *App) v1Health(w http.ResponseWriter, r *http.Request) {
@@ -336,7 +326,7 @@ func (a *App) v1Stats(w http.ResponseWriter, r *http.Request) {
 func (a *App) v1Types(w http.ResponseWriter, r *http.Request) {
 	counts := a.db.materialCounts()
 	out := []map[string]any{}
-	for _, k := range []string{"notes", "papers", "revision", "worksheets"} {
+	for _, k := range materialKeys {
 		out = append(out, map[string]any{"id": k, "label": materialLabels[k], "count": counts[k]})
 	}
 	apiOK(w, out, nil)
@@ -437,11 +427,18 @@ func (a *App) v1Recent(w http.ResponseWriter, r *http.Request) {
 	apiOK(w, a.toItems(r, ns), nil)
 }
 
-// Sync endpoints need the ADMIN_TOKEN in addition to any API key.
+// canSync: a write token, or a read token together with the ADMIN_TOKEN.
+func (a *App) canSync(r *http.Request) bool {
+	if scope, ok := a.tokenScope(requestKey(r)); ok && scope == scopeWrite {
+		return true
+	}
+	return a.adminAuth(r)
+}
+
 func (a *App) v1Sync(w http.ResponseWriter, r *http.Request) {
-	if !a.adminAuth(r) {
+	if !a.canSync(r) {
 		time.Sleep(500 * time.Millisecond)
-		apiErr(w, 401, "unauthorized", "admin token required (X-Admin-Token header)")
+		apiErr(w, 403, "forbidden", "a read & write token is required")
 		return
 	}
 	if !a.syncer.Start("api") {
@@ -453,7 +450,7 @@ func (a *App) v1Sync(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) v1SyncStatus(w http.ResponseWriter, r *http.Request) {
 	h := a.db.syncHistory(5)
-	if !a.adminAuth(r) { // hide error details from non-admin callers
+	if !a.canSync(r) { // hide error details from read-only callers
 		for i := range h {
 			h[i].Message = ""
 		}

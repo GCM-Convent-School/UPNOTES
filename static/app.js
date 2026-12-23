@@ -20,8 +20,9 @@ async function api(url, opts) {
   return r.status === 204 ? null : r.json();
 }
 
-const LABELS = { notes: 'Class Notes', papers: 'Past Papers', revision: 'Revision Summaries', worksheets: 'Worksheets' };
-const ICONS = { notes: '📘', papers: '📝', revision: '💡', worksheets: '✏️' };
+const LABELS = { notes: 'Class Notes', papers: 'Past Papers', revision: 'Revision Summaries', worksheets: 'Worksheets', qbank: 'Question Bank' };
+const LEVELS = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
+const ICONS = { notes: '📘', papers: '📝', revision: '💡', worksheets: '✏️', qbank: '🗂️' };
 const S = {
   type: sessionStorage.getItem('gcm_type') || '',
   sort: localStorage.getItem('gcm_sort') || 'name',
@@ -241,7 +242,11 @@ function metaLine(n) {
     n.modified ? h('span', null, fmtDate(n.modified)) : null,
     h('span', { title: n.views + ' views' }, '👁 ' + n.views), h('span', { title: n.downloads + ' downloads' }, '⬇ ' + n.downloads));
 }
-const badge = n => h('span', { class: 'badge b-' + n.material }, LABELS[n.material] || 'Notes');
+const badge = n => h('div', { class: 'badges' },
+  h('span', { class: 'badge b-' + n.material }, LABELS[n.material] || 'Notes'),
+  n.year ? h('span', { class: 'badge b-tag' }, String(n.year)) : null,
+  n.difficulty ? h('span', { class: 'badge b-tag' }, LEVELS[n.difficulty]) : null);
+const byline = n => n.author ? h('div', { class: 'path', title: n.author }, '✍ ' + n.author) : null;
 
 function cardProgress(n) {
   const e = getProg(n.id);
@@ -256,6 +261,7 @@ function card(n, showPath) {
       badge(n),
       readLink(n, { class: 'name', title: n.name }, niceName(n)),
       showPath ? ctx(n) : null,
+      byline(n),
       metaLine(n),
       cardProgress(n),
       h('div', { class: 'actions' },
@@ -268,6 +274,7 @@ function row(n, showPath) {
     readLink(n, { class: 'main' },
       h('div', { class: 'name', title: n.name }, niceName(n)),
       showPath ? ctx(n) : null,
+      byline(n),
       metaLine(n), cardProgress(n)),
     h('div', { class: 'rside' }, badge(n),
       readLink(n, { class: 'btn pri', 'aria-label': 'Read ' + niceName(n) }, '📖', h('span', null, ' Read')), dlLink(n, ''),
@@ -292,7 +299,7 @@ function sortItems(list) {
 /* ---------- pages ---------- */
 const DATE_LABELS = { week: 'Last 7 days', month: 'Last 30 days', '3months': 'Last 3 months', year: 'Last year' };
 const SORT_LABELS = [['new', 'Newest first'], ['popular', 'Most popular'], ['name', 'Name A–Z']];
-const FKEYS = ['q', 'class', 'subject', 'type', 'date', 'sort'];
+const FKEYS = ['q', 'class', 'subject', 'type', 'year', 'difficulty', 'author', 'date', 'sort'];
 let curF = {}, homeCache = null;
 
 function readFilters(hash) {
@@ -302,6 +309,8 @@ function readFilters(hash) {
   for (const k of FKEYS) f[k] = (sp.get(k) || '').slice(0, 100);
   if (!LABELS[f.type]) f.type = '';
   if (!DATE_LABELS[f.date]) f.date = '';
+  if (!/^\d{4}$/.test(f.year)) f.year = '';
+  if (!LEVELS[f.difficulty]) f.difficulty = '';
   if (!SORT_LABELS.some(x => x[0] === f.sort)) f.sort = 'new';
   return f;
 }
@@ -311,7 +320,7 @@ function filterHash(f) {
   const q = sp.toString();
   return '#/' + (q ? '?' + q : '');
 }
-const hasFilters = f => !!(f.q || f.class || f.subject || f.type || f.date);
+const hasFilters = f => !!(f.q || f.class || f.subject || f.type || f.date || f.year || f.difficulty || f.author);
 // Change filters without piling up browser-history entries.
 function setFilters(patch) {
   const f = { ...curF, ...patch };
@@ -418,9 +427,15 @@ async function pageLibrary(f, rid) {
   const classes = fc.classes.map(c => ({ value: c.name, label: c.name, count: c.count }));
   const subjects = fc.subjects.map(c => ({ value: c.name, label: c.name, count: c.count }));
 
+  const years = fc.years.map(t => ({ value: t.name, label: t.name, count: t.count }));
+  const levels = fc.difficulties.map(t => ({ value: t.name, label: LEVELS[t.name], count: t.count }));
+  const authors = fc.authors.map(t => ({ value: t.name, label: t.name, count: t.count }));
+  // these dropdowns appear only once some file carries the detail
+  const extra = (key, label, allLabel, options) => options.length || f[key] ? dropdown({ key, label, allLabel, options, value: f[key], pill: true }) : null;
+
   if (home) { libTotal = home.files; updateSideProg(); setNoticeCount(notices.length); }
   const out = [];
-  const parts = [f.class, f.subject, f.type ? LABELS[f.type] : '', f.q ? `“${f.q}”` : ''].filter(Boolean);
+  const parts = [f.class, f.subject, f.type ? LABELS[f.type] : '', f.year, LEVELS[f.difficulty], f.author, f.q ? `“${f.q}”` : ''].filter(Boolean);
   out.push(h('div', { class: 'page-head' },
     h('h1', null, dashboard ? greeting() : parts.join(' · ') || 'Results'),
     h('p', null, dashboard ? 'Pick a class, subject or type to find your notes.' : `${d.total} ${d.total === 1 ? 'document' : 'documents'} found`)));
@@ -436,6 +451,9 @@ async function pageLibrary(f, rid) {
   out.push(h('div', { class: 'bar' },
     h('div', { class: 'chips' },
       dropdown({ key: 'date', label: '📅 Date added', allLabel: 'Date added', options: dates, value: f.date, pill: true }),
+      extra('year', '🗓️ Year', 'All years', years),
+      extra('difficulty', '🎯 Difficulty', 'All levels', levels),
+      extra('author', '✍️ Author', 'All authors', authors),
       f.q ? h('span', { class: 'chip on' }, `“${f.q}”`) : null,
       dashboard ? null : h('button', { class: 'chip', onclick: clear }, '✕ Clear filters')),
     dashboard ? null : h('div', { class: 'tools' }, sortSel, h('div', { class: 'seg' }, vb('grid', '▦', 'Grid view'), vb('list', '☰', 'List view')))));
@@ -540,7 +558,7 @@ async function renderBase(hash) {
   }
   try {
     let m;
-    if (lib) { setNav(f.type && !f.q && !f.class && !f.subject && !f.date ? 'type:' + f.type : 'home'); await pageLibrary(f, rid); }
+    if (lib) { setNav(f.type && !f.q && !f.class && !f.subject && !f.date && !f.year && !f.difficulty && !f.author ? 'type:' + f.type : 'home'); await pageLibrary(f, rid); }
     else if (hash.startsWith('#/notices')) { setNav('notices'); await pageNotices(rid); }
     else if (hash.startsWith('#/saved')) { setNav('saved'); await pageSaved(rid); }
     else { setNav('home'); location.replace('#/'); }

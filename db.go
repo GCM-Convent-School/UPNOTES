@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -23,6 +24,10 @@ type Node struct {
 	Views     int    `json:"views"`
 	Downloads int    `json:"downloads"`
 	Children  int    `json:"children"`
+
+	Year       int    `json:"year"`
+	Difficulty string `json:"difficulty"`
+	Author     string `json:"author"`
 }
 
 type Crumb struct {
@@ -72,7 +77,7 @@ func openDB(path string) (*DB, error) {
 		return nil, err
 	}
 	d.SetMaxOpenConns(4)
-	if _, err := d.Exec(schema + accountsSchema); err != nil {
+	if _, err := d.Exec(schema + accountsSchema + tokensSchema + metaSchema); err != nil {
 		d.Close()
 		return nil, err
 	}
@@ -85,14 +90,18 @@ func openDB(path string) (*DB, error) {
 }
 
 const nodeCols = `n.id,n.parent_id,n.name,n.is_folder,n.size,n.modified,n.material,n.path,n.class_name,n.subject,n.views,n.downloads,
- (SELECT COUNT(*) FROM nodes c WHERE c.parent_id=n.id)`
+ (SELECT COUNT(*) FROM nodes c WHERE c.parent_id=n.id),
+ COALESCE((SELECT m.year FROM file_meta m WHERE m.file_id=n.id),0),
+ COALESCE((SELECT m.difficulty FROM file_meta m WHERE m.file_id=n.id),''),
+ COALESCE((SELECT m.author FROM file_meta m WHERE m.file_id=n.id),'')`
 
 type scanner interface{ Scan(...any) error }
 
 func scanNode(r scanner) (Node, error) {
 	var n Node
 	var f int
-	err := r.Scan(&n.ID, &n.ParentID, &n.Name, &f, &n.Size, &n.Modified, &n.Material, &n.Path, &n.Class, &n.Subject, &n.Views, &n.Downloads, &n.Children)
+	err := r.Scan(&n.ID, &n.ParentID, &n.Name, &f, &n.Size, &n.Modified, &n.Material, &n.Path, &n.Class, &n.Subject, &n.Views, &n.Downloads, &n.Children,
+		&n.Year, &n.Difficulty, &n.Author)
 	n.IsFolder = f == 1
 	return n, err
 }
@@ -363,6 +372,8 @@ func now() string { return time.Now().UTC().Format(time.RFC3339) }
 
 type ListOpts struct {
 	Q, Type, Folder, Class, Subject, Since, Sort string
+	Difficulty, Author                           string
+	Year                                         int
 	Limit, Offset                                int
 }
 
@@ -376,6 +387,10 @@ type Facets struct {
 	Subjects []Facet `json:"subjects"`
 	Types    []Facet `json:"types"`
 	Dates    []Facet `json:"dates"`
+
+	Years        []Facet `json:"years"`
+	Difficulties []Facet `json:"difficulties"`
+	Authors      []Facet `json:"authors"`
 }
 
 var dateBuckets = []struct {
@@ -406,9 +421,24 @@ func whereFor(o ListOpts, skip ...string) (string, []any) {
 		terms = terms[:8]
 	}
 	for _, t := range terms {
-		cond = append(cond, `(lower(n.name) LIKE ? ESCAPE '\' OR lower(n.path) LIKE ? ESCAPE '\')`)
+		cond = append(cond, `(lower(n.name) LIKE ? ESCAPE '\' OR lower(n.path) LIKE ? ESCAPE '\' OR EXISTS(SELECT 1 FROM file_meta m WHERE m.file_id=n.id AND lower(m.author) LIKE ? ESCAPE '\'))`)
 		p := "%" + likeEscape(t) + "%"
-		args = append(args, p, p)
+		args = append(args, p, p, p)
+	}
+	meta := func(skip, col string, v any) {
+		if !skipped[skip] {
+			cond = append(cond, "EXISTS(SELECT 1 FROM file_meta m WHERE m.file_id=n.id AND m."+col+"=?)")
+			args = append(args, v)
+		}
+	}
+	if o.Year != 0 {
+		meta("year", "year", o.Year)
+	}
+	if o.Difficulty != "" {
+		meta("difficulty", "difficulty", o.Difficulty)
+	}
+	if o.Author != "" {
+		meta("author", "author", o.Author)
 	}
 	if o.Type != "" && !skipped["type"] {
 		cond = append(cond, "n.material=?")
@@ -483,9 +513,27 @@ func (d *DB) facets(o ListOpts) Facets {
 	for _, t := range d.facetQuery("n.material", w, a) {
 		have[t.Name] = t.Count
 	}
-	for _, k := range []string{"notes", "papers", "revision", "worksheets"} {
+	for _, k := range materialKeys {
 		f.Types = append(f.Types, Facet{Name: k, Count: have[k]})
 	}
+	const metaCol = "(SELECT m.%s FROM file_meta m WHERE m.file_id=n.id)"
+	w, a = whereFor(o, "year")
+	f.Years = d.facetQuery("NULLIF("+fmt.Sprintf(metaCol, "year")+",0)", w, a)
+	sort.Slice(f.Years, func(i, j int) bool { return f.Years[i].Name > f.Years[j].Name })
+	w, a = whereFor(o, "difficulty")
+	level := map[string]int{}
+	for _, x := range d.facetQuery(fmt.Sprintf(metaCol, "difficulty"), w, a) {
+		level[x.Name] = x.Count
+	}
+	f.Difficulties = []Facet{}
+	for _, k := range difficulties {
+		if level[k] > 0 {
+			f.Difficulties = append(f.Difficulties, Facet{Name: k, Count: level[k]})
+		}
+	}
+	w, a = whereFor(o, "author")
+	f.Authors = d.facetQuery(fmt.Sprintf(metaCol, "author"), w, a)
+	sort.Slice(f.Authors, func(i, j int) bool { return naturalLess(f.Authors[i].Name, f.Authors[j].Name) })
 	w, a = whereFor(o, "date")
 	f.Dates = []Facet{}
 	for _, b := range dateBuckets {

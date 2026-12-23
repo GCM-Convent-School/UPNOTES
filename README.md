@@ -22,7 +22,9 @@ Class and subject come from the Drive folder names: a folder named like `Class 1
 
 ## Naming tips for teachers (type detection)
 A file is tagged automatically if its name or folder path contains: `past paper`, `sample paper`, `board paper`, `question paper` → **Past Papers**;
-`worksheet`, `assignment`, `practice` → **Worksheets**; `revision`, `summary`, `formula`, `cheat sheet` → **Revision Summaries**; anything else → **Class Notes**.
+`worksheet`, `assignment`, `practice` → **Worksheets**; `revision`, `summary`, `formula`, `cheat sheet` → **Revision Summaries**; anything else → **Class Notes**. `question bank` / `q bank` → **Question Bank**.
+
+Each file can also carry a **year** (asked for every past paper), an optional **difficulty** (Easy, Medium, Hard) and an optional **author**. Set them when uploading or in *Assign class*; they survive Drive syncs.
 Only PDF files and folders are shown.
 
 ## 1. Connect Google Drive (one time)
@@ -65,7 +67,7 @@ Use HTTPS, otherwise the admin token travels unencrypted.
 To keep it running after reboots on a Linux server, use the ready-made service file [deploy/gcm-portal.service](deploy/gcm-portal.service) (install steps are in its header comments).
 
 ## API for other applications
-A versioned REST API lives at `/api/v1` (API-key auth, CORS, paging, rate limiting, OpenAPI spec at `/api/v1/openapi.json`, browsable docs at `/api/docs`). See [API.md](API.md).
+A versioned REST API lives at `/api/v1` (read or read & write tokens generated in `/admin` → *API tokens*, CORS, paging, rate limiting, OpenAPI spec at `/api/v1/openapi.json`, browsable docs at `/api/docs`). See [API.md](API.md).
 
 ## Configuration (.env or environment)
 | Variable | Default | Meaning |
@@ -77,7 +79,7 @@ A versioned REST API lives at `/api/v1` (API-key auth, CORS, paging, rate limiti
 | `SYNC_INTERVAL_MINUTES` | `15` | Automatic sync interval |
 | `DB_PATH` / `CACHE_DIR` | `data/portal.db` / `data/cache` | Storage |
 | `DEMO_MODE` | `0` | `1` = sample library, no Drive |
-| `API_KEYS` | empty | Keys for `/api/v1` (empty = open read-only) |
+| `API_KEYS` | empty | Extra read-only keys for `/api/v1` (tokens are normally made in `/admin`) |
 | `CORS_ORIGINS` | empty | Browser origins allowed to call the API (`*` = any) |
 | `PUBLIC_BASE_URL` | from request | Base for PDF links returned by the API |
 | `RATE_LIMIT_PER_MINUTE` | `120` | Per key / IP |

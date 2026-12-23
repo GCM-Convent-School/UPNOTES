@@ -2,8 +2,8 @@
  "openapi": "3.0.3",
  "info": {
   "title": "GCM Study Portal API",
-  "version": "1.0.0",
-  "description": "Read-only access to the school's study material library (synced from Google Drive). Authenticate with the `X-API-Key` header when the server has API_KEYS configured. PDF URLs returned by the API are public and can be opened or downloaded directly."
+  "version": "1.2.0",
+  "description": "REST API for the school's study material library and notice board. Every /api/v1 request (except health) needs an API token, generated in the admin panel. Read tokens can browse and search; read & write tokens can also upload, edit and delete. PDF links returned by the API are public and can be opened directly."
  },
  "servers": [
   {
@@ -15,7 +15,8 @@
    "ApiKey": {
     "type": "apiKey",
     "in": "header",
-    "name": "X-API-Key"
+    "name": "X-API-Key",
+    "description": "Token from Admin panel → API tokens. Also accepted as Authorization: Bearer <token>."
    },
    "AdminToken": {
     "type": "apiKey",
@@ -61,6 +62,7 @@
        "papers",
        "revision",
        "worksheets",
+       "qbank",
        null
       ]
      },
@@ -121,6 +123,31 @@
      },
      "subject": {
       "type": "string"
+     },
+     "year": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "Exam year"
+     },
+     "difficulty": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "easy",
+       "medium",
+       "hard",
+       null
+      ]
+     },
+     "author": {
+      "type": [
+       "string",
+       "null"
+      ]
      }
     }
    },
@@ -171,20 +198,7 @@
     "security": [],
     "responses": {
      "200": {
-      "description": "OK",
-      "content": {
-       "application/json": {
-        "schema": {
-         "type": "object"
-        }
-       }
-      }
-     },
-     "401": {
-      "description": "Missing/invalid API key"
-     },
-     "429": {
-      "description": "Rate limited"
+      "description": "OK"
      }
     }
    }
@@ -204,7 +218,7 @@
       }
      },
      "401": {
-      "description": "Missing/invalid API key"
+      "description": "Missing, invalid or expired token"
      },
      "429": {
       "description": "Rate limited"
@@ -227,7 +241,7 @@
       }
      },
      "401": {
-      "description": "Missing/invalid API key"
+      "description": "Missing, invalid or expired token"
      },
      "429": {
       "description": "Rate limited"
@@ -258,7 +272,8 @@
         "notes",
         "papers",
         "revision",
-        "worksheets"
+        "worksheets",
+        "qbank"
        ]
       }
      },
@@ -335,10 +350,106 @@
       }
      },
      "401": {
-      "description": "Missing/invalid API key"
+      "description": "Missing, invalid or expired token"
      },
      "429": {
       "description": "Rate limited"
+     }
+    }
+   }
+  },
+  "/api/v1/filters": {
+   "get": {
+    "summary": "Dropdown options with counts (classes, subjects, types, years, difficulties, authors, dates)",
+    "description": "Accepts the same filters as /files; each list ignores its own filter.",
+    "parameters": [
+     {
+      "name": "q",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "class",
+      "in": "query",
+      "description": "Class name exactly as returned by /api/v1/filters, e.g. 'Class 10'",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "subject",
+      "in": "query",
+      "description": "Subject name from /api/v1/filters, e.g. 'Science'",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "date",
+      "in": "query",
+      "description": "Only files modified within this period",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "week",
+        "month",
+        "3months",
+        "year"
+       ]
+      }
+     },
+     {
+      "name": "type",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "notes",
+        "papers",
+        "revision",
+        "worksheets",
+        "qbank"
+       ]
+      }
+     },
+     {
+      "name": "year",
+      "in": "query",
+      "description": "Exam year, e.g. 2025",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "difficulty",
+      "in": "query",
+      "description": "Difficulty level",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "easy",
+        "medium",
+        "hard"
+       ]
+      }
+     },
+     {
+      "name": "author",
+      "in": "query",
+      "description": "Exact author name from /api/v1/filters",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Facets"
+     },
+     "401": {
+      "description": "Missing, invalid or expired token"
      }
     }
    }
@@ -350,7 +461,7 @@
      {
       "name": "q",
       "in": "query",
-      "description": "Search words (matches file name and folder path)",
+      "description": "Search words (matches file name, folder path and author)",
       "schema": {
        "type": "string"
       }
@@ -365,7 +476,8 @@
         "notes",
         "papers",
         "revision",
-        "worksheets"
+        "worksheets",
+        "qbank"
        ]
       }
      },
@@ -435,6 +547,35 @@
         "year"
        ]
       }
+     },
+     {
+      "name": "year",
+      "in": "query",
+      "description": "Exam year, e.g. 2025",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "difficulty",
+      "in": "query",
+      "description": "Difficulty level",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "easy",
+        "medium",
+        "hard"
+       ]
+      }
+     },
+     {
+      "name": "author",
+      "in": "query",
+      "description": "Exact author name from /api/v1/filters",
+      "schema": {
+       "type": "string"
+      }
      }
     ],
     "responses": {
@@ -460,10 +601,98 @@
       }
      },
      "401": {
-      "description": "Missing/invalid API key"
+      "description": "Missing, invalid or expired token"
      },
      "429": {
       "description": "Rate limited"
+     }
+    }
+   },
+   "post": {
+    "summary": "Upload PDF notes",
+    "x-scope": "write",
+    "description": "multipart/form-data. Up to 20 PDFs of 25 MB each. Saved to Google Drive when it is connected, otherwise in the portal.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "multipart/form-data": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "file": {
+          "type": "string",
+          "format": "binary",
+          "description": "PDF file (repeat the field for several)"
+         },
+         "class": {
+          "type": "string",
+          "description": "e.g. 10 or Class 10"
+         },
+         "subject": {
+          "type": "string",
+          "description": "e.g. Science"
+         },
+         "type": {
+          "type": "string",
+          "description": "Material type",
+          "enum": [
+           "notes",
+           "papers",
+           "revision",
+           "worksheets",
+           "qbank"
+          ]
+         },
+         "title": {
+          "type": "string",
+          "description": "Single file only; defaults to the file name"
+         },
+         "year": {
+          "type": "integer",
+          "description": "Exam year. Required when type is papers"
+         },
+         "difficulty": {
+          "type": "string",
+          "enum": [
+           "easy",
+           "medium",
+           "hard"
+          ],
+          "description": "Optional"
+         },
+         "author": {
+          "type": "string",
+          "description": "Optional, up to 80 characters"
+         }
+        },
+        "required": [
+         "file",
+         "class",
+         "subject",
+         "type"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "{\"data\":{\"ids\":[...],\"count\":1,\"where\":\"drive|local\"}}"
+     },
+     "400": {
+      "description": "Missing field or not a PDF"
+     },
+     "413": {
+      "description": "Too large"
+     },
+     "401": {
+      "description": "Missing, invalid or expired token"
+     },
+     "429": {
+      "description": "Rate limited"
+     },
+     "403": {
+      "description": "Token is read-only"
      }
     }
    }
@@ -498,10 +727,128 @@
       }
      },
      "401": {
-      "description": "Missing/invalid API key"
+      "description": "Missing, invalid or expired token"
      },
      "429": {
       "description": "Rate limited"
+     }
+    }
+   },
+   "patch": {
+    "summary": "Edit a file: name, class, subject, type, year, difficulty or author",
+    "x-scope": "write",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "description": "Only the fields you send are changed. When Drive is connected with write access, a new name is also applied in Drive. Send year 0 or an empty string to clear difficulty or author. A file becoming a past paper needs a year.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "name": {
+          "type": "string",
+          "description": "New file name"
+         },
+         "class": {
+          "type": "string",
+          "description": "e.g. Class 10"
+         },
+         "subject": {
+          "type": "string",
+          "description": "e.g. Science"
+         },
+         "type": {
+          "type": "string",
+          "description": "Material type",
+          "enum": [
+           "notes",
+           "papers",
+           "revision",
+           "worksheets",
+           "qbank"
+          ]
+         },
+         "year": {
+          "type": "integer",
+          "description": "Exam year"
+         },
+         "difficulty": {
+          "type": "string",
+          "enum": [
+           "easy",
+           "medium",
+           "hard",
+           ""
+          ]
+         },
+         "author": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "{\"data\":{\"name\":\"...\",\"renamed_in_drive\":false}}"
+     },
+     "400": {
+      "description": "Invalid value"
+     },
+     "404": {
+      "description": "File not found"
+     },
+     "401": {
+      "description": "Missing, invalid or expired token"
+     },
+     "429": {
+      "description": "Rate limited"
+     },
+     "403": {
+      "description": "Token is read-only"
+     }
+    }
+   },
+   "delete": {
+    "summary": "Delete an uploaded file",
+    "x-scope": "write",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "description": "Only files uploaded through the portal or API. A Drive copy goes to the Drive trash. Files synced from Drive must be removed in Drive.",
+    "responses": {
+     "204": {
+      "description": "Deleted"
+     },
+     "400": {
+      "description": "Not an uploaded file"
+     },
+     "401": {
+      "description": "Missing, invalid or expired token"
+     },
+     "429": {
+      "description": "Rate limited"
+     },
+     "403": {
+      "description": "Token is read-only"
      }
     }
    }
@@ -522,6 +869,12 @@
     "responses": {
      "204": {
       "description": "Counted"
+     },
+     "401": {
+      "description": "Missing, invalid or expired token"
+     },
+     "429": {
+      "description": "Rate limited"
      }
     }
    }
@@ -559,7 +912,7 @@
       }
      },
      "401": {
-      "description": "Missing/invalid API key"
+      "description": "Missing, invalid or expired token"
      },
      "429": {
       "description": "Rate limited"
@@ -600,7 +953,7 @@
       }
      },
      "401": {
-      "description": "Missing/invalid API key"
+      "description": "Missing, invalid or expired token"
      },
      "429": {
       "description": "Rate limited"
@@ -608,24 +961,172 @@
     }
    }
   },
-  "/api/v1/sync": {
+  "/api/v1/notices": {
+   "get": {
+    "summary": "Current notice board announcements",
+    "responses": {
+     "200": {
+      "description": "Notices: id, title, body, pinned, created, expires"
+     },
+     "401": {
+      "description": "Missing, invalid or expired token"
+     },
+     "429": {
+      "description": "Rate limited"
+     }
+    }
+   },
    "post": {
-    "summary": "Trigger a Drive sync now (also needs admin token)",
-    "security": [
+    "summary": "Post a notice",
+    "x-scope": "write",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "title": {
+          "type": "string",
+          "description": "Up to 120 characters"
+         },
+         "body": {
+          "type": "string",
+          "description": "Up to 2000 characters"
+         },
+         "pinned": {
+          "type": "boolean",
+          "description": "Keep at the top"
+         },
+         "expires": {
+          "type": "string",
+          "description": "Hide after this date, YYYY-MM-DD"
+         }
+        },
+        "required": [
+         "title",
+         "body"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "{\"data\":{\"id\":12}}"
+     },
+     "400": {
+      "description": "Title and body are required"
+     },
+     "401": {
+      "description": "Missing, invalid or expired token"
+     },
+     "429": {
+      "description": "Rate limited"
+     },
+     "403": {
+      "description": "Token is read-only"
+     }
+    }
+   }
+  },
+  "/api/v1/notices/{id}": {
+   "delete": {
+    "summary": "Delete a notice",
+    "x-scope": "write",
+    "parameters": [
      {
-      "ApiKey": [],
-      "AdminToken": []
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
      }
     ],
+    "responses": {
+     "204": {
+      "description": "Deleted"
+     },
+     "401": {
+      "description": "Missing, invalid or expired token"
+     },
+     "429": {
+      "description": "Rate limited"
+     },
+     "403": {
+      "description": "Token is read-only"
+     }
+    }
+   }
+  },
+  "/api/v1/notices/{id}/pin": {
+   "post": {
+    "summary": "Pin or unpin a notice",
+    "x-scope": "write",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "pinned": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "pinned"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Updated"
+     },
+     "401": {
+      "description": "Missing, invalid or expired token"
+     },
+     "429": {
+      "description": "Rate limited"
+     },
+     "403": {
+      "description": "Token is read-only"
+     }
+    }
+   }
+  },
+  "/api/v1/sync": {
+   "post": {
+    "summary": "Start a Google Drive sync now",
+    "x-scope": "write",
     "responses": {
      "202": {
       "description": "Started"
      },
-     "401": {
-      "description": "Unauthorized"
-     },
      "409": {
       "description": "Already running"
+     },
+     "401": {
+      "description": "Missing, invalid or expired token"
+     },
+     "429": {
+      "description": "Rate limited"
+     },
+     "403": {
+      "description": "Token is read-only"
      }
     }
    },
@@ -643,31 +1144,10 @@
       }
      },
      "401": {
-      "description": "Missing/invalid API key"
+      "description": "Missing, invalid or expired token"
      },
      "429": {
       "description": "Rate limited"
-     }
-    }
-   }
-  },
-  "/files/{id}/view": {
-   "get": {
-    "summary": "Stream the PDF inline (public, supports Range)",
-    "security": [],
-    "parameters": [
-     {
-      "name": "id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "description": "application/pdf"
      }
     }
    }
@@ -693,68 +1173,23 @@
     }
    }
   },
-  "/api/v1/filters": {
+  "/files/{id}/view": {
    "get": {
-    "summary": "Dropdown options with counts (classes, subjects, types, dates)",
-    "description": "Accepts the same q/type/class/subject/date params as /files; each list ignores its own filter.",
+    "summary": "Stream the PDF inline (public, supports Range)",
+    "security": [],
     "parameters": [
      {
-      "name": "q",
-      "in": "query",
+      "name": "id",
+      "in": "path",
+      "required": true,
       "schema": {
        "type": "string"
-      }
-     },
-     {
-      "name": "class",
-      "in": "query",
-      "description": "Class name exactly as returned by /api/v1/filters, e.g. 'Class 10'",
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "name": "subject",
-      "in": "query",
-      "description": "Subject name from /api/v1/filters, e.g. 'Science'",
-      "schema": {
-       "type": "string"
-      }
-     },
-     {
-      "name": "date",
-      "in": "query",
-      "description": "Only files modified within this period",
-      "schema": {
-       "type": "string",
-       "enum": [
-        "week",
-        "month",
-        "3months",
-        "year"
-       ]
-      }
-     },
-     {
-      "name": "type",
-      "in": "query",
-      "schema": {
-       "type": "string",
-       "enum": [
-        "notes",
-        "papers",
-        "revision",
-        "worksheets"
-       ]
       }
      }
     ],
     "responses": {
      "200": {
-      "description": "Facets"
-     },
-     "401": {
-      "description": "Missing/invalid API key"
+      "description": "application/pdf"
      }
     }
    }

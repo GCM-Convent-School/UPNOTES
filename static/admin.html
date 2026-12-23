@@ -38,6 +38,7 @@
       <button data-tab="upload">📤 Upload notes</button>
       <button data-tab="library">📚 Assign class</button>
       <button data-tab="students">🎓 Students</button>
+      <button data-tab="api">🔑 API tokens</button>
       <button data-tab="sync">🔄 Drive sync</button>
       <button data-tab="staff" id="staffTab" hidden>👩‍🏫 Teachers</button>
     </nav>
@@ -69,8 +70,14 @@
           <label class="fld"><span>Subject</span><input id="usub" list="subList" placeholder="e.g. Science" maxlength="40" required></label>
           <label class="fld"><span>Type</span><select id="utype" required>
             <option value="notes">Class Notes</option><option value="papers">Past Papers</option>
-            <option value="revision">Revision Summaries</option><option value="worksheets">Worksheets</option></select></label>
+            <option value="revision">Revision Summaries</option><option value="worksheets">Worksheets</option><option value="qbank">Question Bank</option></select></label>
         </div>
+        <div class="grid3">
+          <label class="fld" id="uyearbox" hidden><span>Year of the paper</span><input id="uyear" type="number" inputmode="numeric" min="1990" placeholder="e.g. 2025"></label>
+          <label class="fld"><span>Difficulty (optional)</span><select id="udiff"><option value="">Not set</option><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option></select></label>
+          <label class="fld"><span>Author (optional)</span><input id="uauthor" list="authList" maxlength="80" placeholder="e.g. Mrs. Sharma"></label>
+        </div>
+        <datalist id="authList"></datalist>
         <label class="fld"><span>Title (optional — uses the file name if empty; only for a single file)</span><input id="utitle" maxlength="120"></label>
         <datalist id="clsList"></datalist><datalist id="subList"></datalist>
         <div class="arow"><span id="umsg"></span><button class="btn pri" type="submit" id="ubtn">Upload</button></div>
@@ -83,8 +90,8 @@
       <h2 style="margin-top:0">Assign class, subject &amp; type</h2>
       <p style="color:var(--mute);margin-top:0">Files from Google Drive are sorted by their folder names. If a file shows no class, or the wrong one, set it here — your choice is kept on every future sync.</p>
       <div class="arow" style="margin-bottom:10px">
-        <input id="lq" placeholder="Search by file name" style="flex:1;min-width:180px;padding:9px 12px;border:1px solid var(--line);border-radius:var(--r-sm);font:inherit">
-        <select id="lf" style="padding:9px 12px;border:1px solid var(--line);border-radius:var(--r-sm);font:inherit;background:var(--white)"><option value="">All files</option><option value="unassigned">Needs class or subject</option></select>
+        <input id="lq" placeholder="Search by file name or author" style="flex:1;min-width:180px;padding:9px 12px;border:1px solid var(--line);border-radius:var(--r-sm);font:inherit">
+        <select id="lf" style="padding:9px 12px;border:1px solid var(--line);border-radius:var(--r-sm);font:inherit;background:var(--white)"><option value="">All files</option><option value="unassigned">Needs class or subject</option><option value="noyear">Past papers without a year</option></select>
       </div>
       <p id="lcount" style="color:var(--mute);margin:0 0 6px"></p>
       <div id="llist"></div>
@@ -96,6 +103,25 @@
       <p style="color:var(--mute);margin-top:0">Students create their own accounts. Reset a password if someone forgets it.</p>
       <div class="tscroll"><table><thead><tr><th>Name</th><th>Username</th><th>Class</th><th>Read</th><th>Last seen (UTC)</th><th></th></tr></thead><tbody id="studs"></tbody></table></div>
       <p id="smsg"></p>
+    </section>
+
+    <section data-panel="api" class="panel" hidden>
+      <h2 style="margin-top:0">API tokens</h2>
+      <p style="color:var(--mute);margin-top:0">Create one token for each app that connects to this portal. See the <a href="/api/docs" target="_blank" rel="noopener" class="link">API documentation</a>.</p>
+      <form id="tform" class="aform">
+        <div class="grid3">
+          <label class="fld"><span>Name (which app is it for?)</span><input id="tname" required minlength="2" maxlength="60" placeholder="e.g. School mobile app" autocomplete="off"></label>
+          <label class="fld"><span>Access</span><select id="tscope"><option value="read">Read only</option><option value="write">Read &amp; write (upload, edit, delete)</option></select></label>
+          <label class="fld"><span>Expires</span><select id="tdays"><option value="90">In 90 days</option><option value="30">In 30 days</option><option value="365">In 1 year</option><option value="0">Never</option></select></label>
+        </div>
+        <div class="arow"><span id="tmsg"></span><button class="btn pri" type="submit">Generate token</button></div>
+      </form>
+      <div id="tnew" class="gsteps" hidden style="margin-top:12px">
+        <b>Copy this token now. It will not be shown again.</b>
+        <div class="arow" style="margin-top:8px"><input id="tval" readonly aria-label="New API token" style="flex:1;min-width:220px;padding:9px 12px;border:1px solid var(--line);border-radius:var(--r-sm);font:inherit"><button class="btn pri" type="button" id="tcopy">Copy</button></div>
+      </div>
+      <h3>Active and expired tokens</h3>
+      <div class="tscroll"><table><thead><tr><th>Name</th><th>Token</th><th>Access</th><th>Created by</th><th>Last used (UTC)</th><th>Expires</th><th></th></tr></thead><tbody id="toks"></tbody></table></div>
     </section>
 
     <section data-panel="sync" class="panel" hidden>

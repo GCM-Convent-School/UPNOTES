@@ -222,9 +222,12 @@ func (a *App) adminDeleteStaff(w http.ResponseWriter, r *http.Request) {
 func (a *App) uploadPath(id string) string { return filepath.Join(a.cfg.UploadDir, id+".pdf") }
 
 func (a *App) adminUpload(w http.ResponseWriter, r *http.Request) {
-	if !a.adminOK(w, r) {
-		return
+	if a.adminOK(w, r) {
+		a.upload(w, r)
 	}
+}
+
+func (a *App) upload(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, (maxUploadMB+1)<<20)
 	if err := r.ParseMultipartForm(1 << 20); err != nil {
 		jerr(w, 413, "file too large or invalid upload (max "+strconv.Itoa(maxUploadMB)+" MB)")
@@ -237,6 +240,21 @@ func (a *App) adminUpload(w http.ResponseWriter, r *http.Request) {
 		jerr(w, 400, "choose the class, subject and type of these notes")
 		return
 	}
+	year, err := parseYear(r.FormValue("year"))
+	if err != nil {
+		jerr(w, 400, err.Error())
+		return
+	}
+	level, err := parseDifficulty(r.FormValue("difficulty"))
+	if err != nil {
+		jerr(w, 400, err.Error())
+		return
+	}
+	if typ == "papers" && year == 0 {
+		jerr(w, 400, "enter the year of the past paper")
+		return
+	}
+	meta := Meta{Year: year, Difficulty: level, Author: cleanAuthor(r.FormValue("author"))}
 	files := r.MultipartForm.File["file"]
 	if len(files) == 0 || len(files) > 20 {
 		jerr(w, 400, "choose 1–20 PDF files")
@@ -273,6 +291,10 @@ func (a *App) adminUpload(w http.ResponseWriter, r *http.Request) {
 			jerr(w, 400, fh.Filename+": "+err.Error())
 			return
 		}
+		if err := a.db.setMeta(id, meta); err != nil {
+			jerr(w, 500, "uploaded, but year/difficulty/author could not be saved")
+			return
+		}
 		ids = append(ids, id)
 	}
 	where := "local"
@@ -301,13 +323,18 @@ func (a *App) adminListUploads(w http.ResponseWriter, r *http.Request) {
 			out = append(out, map[string]any{"id": id, "name": name, "size": size, "modified": mod, "type": mat, "class": cls, "subject": sub, "views": v, "downloads": d, "drive": !strings.HasPrefix(id, uploadPrefix)})
 		}
 	}
+	rows.Close()
+	a.addMeta(out)
 	writeJSON(w, 200, map[string]any{"items": out})
 }
 
 func (a *App) adminDeleteUpload(w http.ResponseWriter, r *http.Request) {
-	if !a.adminOK(w, r) {
-		return
+	if a.adminOK(w, r) {
+		a.deleteUpload(w, r)
 	}
+}
+
+func (a *App) deleteUpload(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	local := strings.HasPrefix(id, uploadPrefix)
 	if !idRe.MatchString(id) || (!local && !a.isDriveUpload(id)) {
@@ -331,6 +358,7 @@ func (a *App) adminDeleteUpload(w http.ResponseWriter, r *http.Request) {
 	a.db.Exec(`DELETE FROM progress WHERE file_id=?`, id)
 	a.db.Exec(`DELETE FROM overrides WHERE file_id=?`, id)
 	a.db.Exec(`DELETE FROM drive_uploads WHERE file_id=?`, id)
+	a.db.Exec(`DELETE FROM file_meta WHERE file_id=?`, id)
 	if local {
 		os.Remove(a.uploadPath(id))
 	}
@@ -382,11 +410,15 @@ func (a *App) adminLibrary(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	where, args := []string{"is_folder=0"}, []any{}
 	if t := strings.TrimSpace(q.Get("q")); t != "" {
-		where = append(where, "name LIKE ? ESCAPE '\\'")
-		args = append(args, "%"+strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(truncateUTF8(t, 80))+"%")
+		where = append(where, "(name LIKE ? ESCAPE '\\' OR id IN (SELECT file_id FROM file_meta WHERE author LIKE ? ESCAPE '\\'))")
+		p := "%" + likeEscape(truncateUTF8(t, 80)) + "%"
+		args = append(args, p, p)
 	}
 	if q.Get("filter") == "unassigned" {
 		where = append(where, "(class_name='' OR subject='')")
+	}
+	if q.Get("filter") == "noyear" {
+		where = append(where, "material='papers' AND id NOT IN (SELECT file_id FROM file_meta WHERE year>0)")
 	}
 	off, _ := strconv.Atoi(q.Get("offset"))
 	if off < 0 {
@@ -411,19 +443,28 @@ func (a *App) adminLibrary(w http.ResponseWriter, r *http.Request) {
 				"modified": mod, "upload": strings.HasPrefix(id, uploadPrefix), "manual": ov > 0})
 		}
 	}
+	rows.Close()
+	a.addMeta(out)
 	writeJSON(w, 200, map[string]any{"items": out, "total": total})
 }
 
 func (a *App) adminAssign(w http.ResponseWriter, r *http.Request) {
-	if !a.adminOK(w, r) {
-		return
+	if a.adminOK(w, r) {
+		a.assign(w, r)
 	}
+}
+
+func (a *App) assign(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if !idRe.MatchString(id) {
 		jerr(w, 400, "bad id")
 		return
 	}
-	var in struct{ Class, Subject, Type, Name string }
+	var in struct {
+		Class, Subject, Type, Name string
+		Year                       *int // nil = leave as it is
+		Difficulty, Author         *string
+	}
 	if !readJSON(w, r, &in, 2048) {
 		return
 	}
@@ -440,6 +481,28 @@ func (a *App) adminAssign(w http.ResponseWriter, r *http.Request) {
 		jerr(w, 404, "file not found")
 		return
 	}
+	meta := Meta{Year: n.Year, Difficulty: n.Difficulty, Author: n.Author}
+	if in.Year != nil {
+		if meta.Year, err = parseYear(strconv.Itoa(*in.Year)); err != nil {
+			jerr(w, 400, err.Error())
+			return
+		}
+	}
+	if in.Difficulty != nil {
+		if meta.Difficulty, err = parseDifficulty(*in.Difficulty); err != nil {
+			jerr(w, 400, err.Error())
+			return
+		}
+	}
+	if in.Author != nil {
+		meta.Author = cleanAuthor(*in.Author)
+	}
+	// ask for the year when a file becomes a past paper or its year is being edited; a plain rename of an old paper is fine
+	becomesPaper := typ == "papers" && n.Material != "papers"
+	if meta.Year == 0 && (becomesPaper || in.Year != nil && (typ == "papers" || typ == "" && n.Material == "papers")) {
+		jerr(w, 400, "enter the year of the past paper")
+		return
+	}
 	local := strings.HasPrefix(id, uploadPrefix)
 	path := n.Path
 	if local {
@@ -450,6 +513,10 @@ func (a *App) adminAssign(w http.ResponseWriter, r *http.Request) {
 		newName = t + ".pdf"
 	}
 	if _, err := a.db.Exec(`UPDATE nodes SET class_name=?,subject=?,material=CASE WHEN ?<>'' THEN ? ELSE material END,path=?,name=? WHERE id=?`, cls, sub, typ, typ, path, newName, id); err != nil {
+		jerr(w, 500, "database error")
+		return
+	}
+	if err := a.db.setMeta(id, meta); err != nil {
 		jerr(w, 500, "database error")
 		return
 	}
@@ -471,4 +538,11 @@ func (a *App) adminAssign(w http.ResponseWriter, r *http.Request) {
 			id, cls, sub, typ, keepName, keepName, keepName, map[bool]string{true: "yes", false: "no"}[res["renamed_in_drive"] == true])
 	}
 	writeJSON(w, 200, res)
+}
+
+func (a *App) addMeta(items []map[string]any) {
+	for _, it := range items {
+		m := a.db.getMeta(it["id"].(string))
+		it["year"], it["difficulty"], it["author"] = m.Year, m.Difficulty, m.Author
+	}
 }

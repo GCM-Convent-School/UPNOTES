@@ -178,6 +178,10 @@ a.path:hover{text-decoration:underline;color:var(--navy)}
 .b-papers{background:var(--orange);color:var(--deep-navy);font-weight:700}
 .b-revision{background:var(--gold);color:var(--deep-navy);font-weight:700}
 .b-worksheets{background:var(--navy-tint);color:var(--navy);border:1px solid var(--navy-border)}
+.b-qbank{background:var(--deep-navy);color:var(--white)}
+.b-tag{background:var(--white);color:var(--navy);border:1px solid var(--navy-border)}
+.badges{display:flex;flex-wrap:wrap;gap:4px}
+.card.f-qbank .thumb{background:var(--navy-tint)}
 .actions{display:flex;gap:6px;margin-top:auto;padding-top:6px}
 .btn{border:0;background:var(--navy-tint);border-radius:var(--r-sm);padding:9px 14px;font-weight:600;font-size:14px;display:inline-flex;align-items:center;justify-content:center;gap:6px;color:var(--navy);white-space:nowrap;transition:background .12s,color .12s}
 .btn:hover{background:var(--navy-hover)}
@@ -351,6 +355,7 @@ td.err{background:var(--orange-tint);font-weight:700}
 .lfields{display:grid;grid-template-columns:1fr 1fr 1.2fr auto;gap:8px}
 .lfields input,.lfields select{padding:9px 10px;border:1px solid var(--line);border-radius:var(--r-sm);font:inherit;background:var(--white);color:var(--ink);min-width:0}
 @media(max-width:700px){.lfields{grid-template-columns:1fr 1fr}}
+.lfields.lextra{margin-top:8px;grid-template-columns:1fr 1.6fr 1fr}
 .nrow label,label.nrow input[type=checkbox]{width:auto}
 label.nrow input[type=checkbox]{width:20px;height:20px;margin-right:6px}
 .udest{padding:10px 14px;border-radius:var(--r);font-weight:600;font-size:14px;margin:0 0 12px}

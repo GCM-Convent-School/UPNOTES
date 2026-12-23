@@ -12,12 +12,17 @@ var materialLabels = map[string]string{
 	"papers":     "Past Papers",
 	"revision":   "Revision Summaries",
 	"worksheets": "Worksheets",
+	"qbank":      "Question Bank",
 }
+
+// materialKeys is the order the types are listed in.
+var materialKeys = []string{"notes", "papers", "revision", "worksheets", "qbank"}
 
 var materialRules = []struct {
 	kind string
 	keys []string
 }{
+	{"qbank", []string{"question bank", "questionbank", "q bank", "qbank"}},
 	{"papers", []string{"past paper", "pastpaper", "previous year", "pyq", "question paper", "sample paper", "board paper", "model paper", "exam paper", "mock test", "pre-board", "preboard"}},
 	{"worksheets", []string{"worksheet", "assignment", "practice", "exercise", "homework", "activity sheet"}},
 	{"revision", []string{"revision", "summary", "summaries", "cheat sheet", "cheatsheet", "quick notes", "formula", "mind map", "mindmap", "important questions", "key points"}},
