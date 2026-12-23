@@ -24,7 +24,7 @@ Class and subject come from the Drive folder names: a folder named like `Class 1
 A file is tagged automatically if its name or folder path contains: `past paper`, `sample paper`, `board paper`, `question paper` → **Past Papers**;
 `worksheet`, `assignment`, `practice` → **Worksheets**; `revision`, `summary`, `formula`, `cheat sheet` → **Revision Summaries**; anything else → **Class Notes**. `question bank` / `q bank` → **Question Bank**.
 
-Each file can also carry a **year** (asked for every past paper), an optional **difficulty** (Easy, Medium, Hard) and an optional **author**. Set them when uploading or in *Assign class*; they survive Drive syncs.
+Each file can also carry a **year** (asked for every past paper), an optional **difficulty** (Easy, Medium, Hard) and an optional **author**. Set them when uploading or in *Assign class*; they survive Drive syncs. A past paper with no year gets the one in its file name (after each sync and at startup); a year you set is never changed.
 Only PDF files and folders are shown.
 
 ## 1. Connect Google Drive (one time)

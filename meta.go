@@ -5,7 +5,6 @@ package main
 
 import (
 	"errors"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -42,16 +41,45 @@ func parseYear(s string) (int, error) {
 	return y, nil
 }
 
-var yearRe = regexp.MustCompile(`(?:19|20)[0-9]{2}`)
-
-// yearInName picks an exam year out of a file name, or 0.
+// yearInName picks an exam year out of a file name, or 0. Only a number of exactly four digits
+// counts, so set codes and long dates are not mistaken for years.
 func yearInName(name string) int {
-	for _, m := range yearRe.FindAllString(name, -1) {
-		if y, err := parseYear(m); err == nil && y != 0 {
+	for _, n := range strings.FieldsFunc(name, func(r rune) bool { return r < '0' || r > '9' }) {
+		if len(n) != 4 {
+			continue
+		}
+		if y, err := parseYear(n); err == nil && y != 0 {
 			return y
 		}
 	}
 	return 0
+}
+
+// fillPaperYears gives past papers that have no year the one in their file name.
+// A year that is already set is never changed.
+func (d *DB) fillPaperYears() error {
+	rows, err := d.Query(`SELECT id,name FROM nodes WHERE is_folder=0 AND material='papers'
+ AND id NOT IN (SELECT file_id FROM file_meta WHERE year>0)`)
+	if err != nil {
+		return err
+	}
+	years := map[string]int{}
+	for rows.Next() {
+		var id, name string
+		if rows.Scan(&id, &name) == nil {
+			if y := yearInName(name); y != 0 {
+				years[id] = y
+			}
+		}
+	}
+	rows.Close()
+	for id, y := range years {
+		if _, err := d.Exec(`INSERT INTO file_meta(file_id,year) VALUES(?,?)
+ ON CONFLICT(file_id) DO UPDATE SET year=excluded.year WHERE file_meta.year=0`, id, y); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
 }
 
 func parseDifficulty(s string) (string, error) {

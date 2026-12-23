@@ -160,3 +160,38 @@ func TestAPITokensAndWrite(t *testing.T) {
 		t.Fatal("admin listed as a student", m)
 	}
 }
+
+func TestFillPaperYears(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "p.db")
+	db, err := openDB(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	paper := func(id, name, typ string) Node {
+		return Node{ID: id, ParentID: "root", Name: name, Material: typ}
+	}
+	items := []Node{
+		paper("a", "Science 2025 Question Paper (Set 31-1-1).pdf", "papers"),
+		paper("b", "Classx_Official.pdf", "papers"),
+		paper("c", "Scan 20251215.pdf", "papers"),
+		paper("d", "Notes 2024.pdf", "notes"),
+		paper("e", "Sample_2024.pdf", "papers"),
+		paper("f", "Board 2023.pdf", "papers"),
+	}
+	if err := db.setMeta("f", Meta{Year: 2022, Author: "A"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.setMeta("e", Meta{Difficulty: "hard"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.applySync(items); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]Meta{"a": {Year: 2025}, "b": {}, "c": {}, "d": {},
+		"e": {Year: 2024, Difficulty: "hard"}, "f": {Year: 2022, Author: "A"}} {
+		if got := db.getMeta(id); got != want {
+			t.Errorf("%s: %+v, want %+v", id, got, want)
+		}
+	}
+}

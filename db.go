@@ -87,6 +87,10 @@ func openDB(path string) (*DB, error) {
 		return nil, err
 	}
 	db.loadTypes()
+	if err := db.fillPaperYears(); err != nil {
+		d.Close()
+		return nil, err
+	}
 	return db, nil
 }
 
@@ -328,7 +332,10 @@ func (d *DB) applySync(items []Node) error {
  WHERE id IN (SELECT file_id FROM overrides)`); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return d.fillPaperYears()
 }
 
 func (d *DB) allFileIDs() (map[string]bool, error) {
