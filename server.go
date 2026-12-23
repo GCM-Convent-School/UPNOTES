@@ -41,7 +41,7 @@ func jerr(w http.ResponseWriter, code int, msg string) {
 }
 
 func validType(t string) string {
-	if _, ok := materialLabels[t]; ok {
+	if typeLabel(t) != "" {
 		return t
 	}
 	return ""
@@ -62,6 +62,7 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("POST /api/auth/register", a.register)
 	mux.HandleFunc("POST /api/auth/login", a.login)
 	mux.HandleFunc("POST /api/auth/logout", a.logout)
+	mux.HandleFunc("POST /api/auth/admin-login", a.adminPasswordLogin)
 	mux.HandleFunc("POST /api/auth/admin-otp/request", a.otpRequest)
 	mux.HandleFunc("POST /api/auth/admin-otp/verify", a.otpVerify)
 	mux.HandleFunc("GET /api/auth/me", a.me)
@@ -69,6 +70,10 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("GET /api/me/progress", a.authed(a.getProgress))
 	mux.HandleFunc("PUT /api/me/progress/{id}", a.authed(a.putProgress))
 	mux.HandleFunc("GET /api/notices", a.publicNotices)
+	mux.HandleFunc("GET /api/types", a.publicTypes)
+	mux.HandleFunc("POST /api/admin/types", a.adminAddType)
+	mux.HandleFunc("PUT /api/admin/types/{key}", a.adminRenameType)
+	mux.HandleFunc("DELETE /api/admin/types/{key}", a.adminDeleteType)
 	mux.HandleFunc("GET /api/admin/notices", a.adminListNotices)
 	mux.HandleFunc("POST /api/admin/notices", a.adminAddNotice)
 	mux.HandleFunc("DELETE /api/admin/notices/{id}", a.adminDeleteNotice)
@@ -77,6 +82,8 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("GET /api/admin/staff", a.adminListStaff)
 	mux.HandleFunc("POST /api/admin/staff", a.adminAddStaff)
 	mux.HandleFunc("DELETE /api/admin/staff/{id}", a.adminDeleteStaff)
+	mux.HandleFunc("GET /api/admin/catalog", a.adminCatalog)
+	mux.HandleFunc("POST /api/admin/catalog", a.adminCatalogAdd)
 	mux.HandleFunc("GET /api/admin/uploads", a.adminListUploads)
 	mux.HandleFunc("POST /api/admin/uploads", a.adminUpload)
 	mux.HandleFunc("DELETE /api/admin/uploads/{id}", a.adminDeleteUpload)
@@ -215,7 +222,7 @@ func (a *App) home(w http.ResponseWriter, r *http.Request) {
 	files, folders := a.db.totals()
 	writeJSON(w, 200, map[string]any{
 		"trending": tr, "recent": rc, "topics": topics, "topic_files": topicFiles, "counts": a.db.materialCounts(),
-		"labels": materialLabels, "files": files, "folders": folders,
+		"labels": typeLabels(), "files": files, "folders": folders,
 	})
 }
 
@@ -255,7 +262,7 @@ func (a *App) fileInfo(w http.ResponseWriter, r *http.Request) {
 		jerr(w, 404, "not found")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"node": n, "crumbs": a.db.breadcrumbs(n.ParentID), "labels": materialLabels})
+	writeJSON(w, 200, map[string]any{"node": n, "crumbs": a.db.breadcrumbs(n.ParentID), "labels": typeLabels()})
 }
 
 func (a *App) countView(w http.ResponseWriter, r *http.Request) {

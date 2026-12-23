@@ -8,3 +8,5 @@ credentials.json
 data/
 portal
 portal-*
+coolify.env
+gcmnotes

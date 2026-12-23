@@ -12,7 +12,7 @@ function curl(path, method, op) {
   const content = op.requestBody && op.requestBody.content;
   if (content && content['multipart/form-data']) {
     for (const [k, p] of Object.entries(content['multipart/form-data'].schema.properties)) {
-      if (k !== 'title' && k !== 'year') lines.push(k === 'file' ? '-F "file=@notes.pdf"' : `-F "${k}=${examples[k] || sample(p)}"`);
+      if (!['title', 'year', 'chapter'].includes(k)) lines.push(k === 'file' ? '-F "file=@notes.pdf"' : `-F "${k}=${examples[k] || sample(p)}"`);
     }
   } else if (content) {
     const s = content['application/json'].schema;

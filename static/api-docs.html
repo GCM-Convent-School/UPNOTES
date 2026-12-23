@@ -22,7 +22,7 @@
 <p>Lists take <code>page</code> and <code>limit</code> (max 100). Each token has a per-minute request limit, reported in the <code>X-RateLimit-Limit</code> and <code>X-RateLimit-Remaining</code> headers; <code>429</code> replies include <code>Retry-After</code>.</p></div>
 
 <div class="panel"><h3 style="margin-top:0">File details</h3>
-<p>Types: <code>notes</code> Class Notes · <code>papers</code> Past Papers · <code>revision</code> Revision Summaries · <code>worksheets</code> Worksheets · <code>qbank</code> Question Bank.</p>
+<p>Types: <code>notes</code> Class Notes · <code>papers</code> Past Papers · <code>revision</code> Revision Summaries · <code>worksheets</code> Worksheets · <code>qbank</code> Question Bank. Admins can add more types; list them with <code>/api/v1/material-types</code>.</p>
 <p>Every file also has <code>year</code> (required when uploading a past paper), <code>difficulty</code> (<code>easy</code>, <code>medium</code>, <code>hard</code>, optional) and <code>author</code> (optional). Unset values are <code>null</code>. You can filter by all three.</p>
 <pre>curl -H "X-API-Key: YOUR_TOKEN" "<span class="base"></span>/api/v1/files?type=papers&amp;year=2025&amp;difficulty=hard"
 curl -X POST -H "X-API-Key: YOUR_TOKEN" -F "file=@paper.pdf" -F "class=10" -F "subject=Science" \

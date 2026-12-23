@@ -49,12 +49,15 @@ async function refresh() {
 /* ----- login (mobile OTP, or the server admin token) ----- */
 const post = (path, payload) => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
   .then(async r => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'request failed'); return d; });
-$('#swap').onclick = e => {
-  e.preventDefault(); $('#lerr').textContent = '';
-  const t = $('#byToken').hidden;
-  $('#byToken').hidden = !t; $('#byOtp').hidden = t; $('#tok').required = t;
-  $('#swap').textContent = t ? 'Use my mobile number (OTP) instead' : 'Use the admin token instead';
+let mode = 'otp';
+const setMode = m => {
+  mode = m; $('#lerr').textContent = '';
+  $('#byOtp').hidden = m !== 'otp'; $('#byEmail').hidden = m !== 'email'; $('#byToken').hidden = m !== 'token';
+  $('#tok').required = m === 'token';
+  document.querySelectorAll('.mode').forEach(x => x.style.fontWeight = x.dataset.mode === m ? '700' : '500');
 };
+document.querySelectorAll('.mode').forEach(x => x.onclick = e => { e.preventDefault(); setMode(x.dataset.mode); });
+setMode('otp');
 async function sendOtp(e) {
   if (e) e.preventDefault(); $('#lerr').textContent = '';
   try {
@@ -71,13 +74,16 @@ $('#changeNum').onclick = e => { e.preventDefault(); $('#otpStep2').hidden = tru
 $('#f').addEventListener('submit', async e => {
   e.preventDefault(); $('#lerr').textContent = '';
   try {
-    if (!$('#byToken').hidden) {
+    if (mode === 'token') {
       token = $('#tok').value; sessionStorage.setItem('gcm_admin', token);
+    } else if (mode === 'email') {
+      token = ''; sessionStorage.removeItem('gcm_admin');
+      await post('/api/auth/admin-login', { email: $('#aemail').value, password: $('#apw').value });
     } else {
       token = ''; sessionStorage.removeItem('gcm_admin');
       await post('/api/auth/admin-otp/verify', { phone: $('#phone').value, code: $('#otp').value });
     }
-    $('#otp').value = ''; $('#tok').value = '';
+    $('#otp').value = ''; $('#tok').value = ''; $('#apw').value = '';
     await start();
     if ($('#dash').hidden && !$('#lerr').textContent) $('#lerr').textContent = '⚠ Invalid admin token.';
   } catch (x) { $('#lerr').textContent = '⚠ ' + x.message; }
@@ -118,9 +124,40 @@ $('#nform').addEventListener('submit', async e => {
 });
 
 /* ----- uploads ----- */
-const TYPES = { notes: 'Class Notes', papers: 'Past Papers', revision: 'Revision Summaries', worksheets: 'Worksheets', qbank: 'Question Bank' };
+const TYPES = { notes: 'Class Notes', papers: 'Past Papers', revision: 'Revision Summaries', worksheets: 'Worksheets', qbank: 'Question Bank' }; // refilled from /api/types
 const LEVELS = { '': 'Difficulty: not set', easy: 'Easy', medium: 'Medium', hard: 'Hard' };
 const details = f => [f.year || '', f.difficulty ? LEVELS[f.difficulty] : '', f.author ? '✍ ' + f.author : ''].filter(Boolean).map(x => ' · ' + x).join('');
+let typeList = [];
+async function loadTypes() {
+  try {
+    const d = await (await fetch('/api/types')).json();
+    typeList = d.types;
+    for (const k of Object.keys(TYPES)) delete TYPES[k];
+    for (const t of d.types) TYPES[t.key] = t.label;
+    const sel = $('#utype'), keep = sel.value;
+    sel.replaceChildren(el('option', { value: '' }, 'Auto-detect'), ...d.types.map(t => el('option', { value: t.key }, t.label)));
+    sel.value = TYPES[keep] ? keep : '';
+    const box = $('#tlist'); box.replaceChildren();
+    for (const t of d.types) {
+      const inp = el('input', { value: t.label, maxLength: 40, 'aria-label': 'Type name', style: 'flex:1;min-width:0' });
+      const row = el('div', { className: 'arow', style: 'margin:6px 0;gap:8px' }, inp,
+        el('button', { className: 'btn pri', onclick: () => saveType('PUT', '/api/admin/types/' + t.key, { label: inp.value }, `✓ Saved “${inp.value.trim()}”.`) }, 'Save'),
+        t.builtin ? el('small', { style: 'color:var(--mute);min-width:60px' }, 'built-in')
+          : el('button', { className: 'btn', onclick: () => confirm(`Delete “${t.label}”? Its notes move back to Class Notes.`) && saveType('DELETE', '/api/admin/types/' + t.key, null, '✓ Deleted.') }, 'Delete'));
+      box.append(row);
+    }
+  } catch {}
+}
+async function saveType(method, path, body, okMsg) {
+  const m = $('#tmsg'); m.className = ''; m.textContent = 'Saving…';
+  try { await call(path, method, body); m.className = 'ok'; m.textContent = okMsg; await loadTypes(); }
+  catch (x) { m.className = 'err'; m.textContent = '⚠ ' + x.message; }
+}
+$('#tform').addEventListener('submit', async e => {
+  e.preventDefault(); await saveType('POST', '/api/admin/types', { label: $('#tnew').value }, '✓ Type added. Pick it when uploading.');
+  if ($('#tmsg').className === 'ok') $('#tnew').value = '';
+});
+loadTypes();
 const fmtSize = b => b < 1048576 ? Math.max(1, Math.round(b / 1024)) + ' KB' : (b / 1048576).toFixed(1) + ' MB';
 async function loadUploads() {
   try {
@@ -138,28 +175,55 @@ async function loadUploads() {
         el('button', { className: 'btn', onclick: async () => { if (confirm(`Delete "${u.name}"? Students will no longer see it.` + (u.drive ? ' The file is moved to the Google Drive trash.' : ''))) { await call('/api/admin/uploads/' + u.id, 'DELETE'); loadUploads(); } } }, 'Delete')));
     }
   } catch {}
-  try { // suggestions for class / subject from what already exists
-    const f = await (await fetch('/api/explore?limit=1')).json();
-    $('#clsList').replaceChildren(...f.facets.classes.map(c => el('option', { value: c.name })));
-    $('#subList').replaceChildren(...f.facets.subjects.map(c => el('option', { value: c.name })));
-    $('#authList').replaceChildren(...f.facets.authors.map(c => el('option', { value: c.name })));
+  loadCatalog();
+}
+let chapters = {};
+function fillChapters() { // chapter suggestions for the chosen class + subject
+  const k = (norm($('#ucls').value) || '') + '|' + (norm($('#usub').value) || '');
+  const list = chapters[k] || [];
+  $('#chList').replaceChildren(...list.map(n => el('option', { value: n })));
+}
+const norm = v => { v = (v || '').trim(); if (/^\d+$/.test(v)) v = 'Class ' + v; return v.replace(/\s+/g, ' ').replace(/^(class)\s*/i, 'Class ').replace(/^Class (\w)/, (m, a) => 'Class ' + a).replace(/(^|\s)([a-z])/g, (m, s, ch) => s + ch.toUpperCase()); };
+$('#ucls').addEventListener('change', fillChapters); $('#usub').addEventListener('input', fillChapters);
+async function loadCatalog() { // classes / subjects that exist or were added here
+  try {
+    const c = await call('/api/admin/catalog');
+    $('#clsList').replaceChildren(...c.classes.map(n => el('option', { value: n })));
+    chapters = c.chapters || {}; fillChapters();
+    const sel = $('#ucls'), keep = sel.value, have = new Set([...sel.options].map(o => o.value));
+    for (const n of c.classes) if (!have.has(n)) sel.append(el('option', {}, n)); // classes added by admins (e.g. Class 11) join the dropdown
+    sel.value = keep;
+    $('#subList').replaceChildren(...c.subjects.map(n => el('option', { value: n })));
+    fetch('/api/explore?limit=1').then(r => r.json()).then(f => $('#authList').replaceChildren(...f.facets.authors.map(x => el('option', { value: x.name }))));
+    const box = $('#cat'); box.replaceChildren();
+    if (!c.classes.length) box.append(el('small', { style: 'color:var(--mute)' }, 'No classes yet. Add one above, or just upload notes and they are filed automatically.'));
+    for (const cl of c.classes) box.append(el('div', { style: 'margin:4px 0' }, el('b', {}, cl + ': '), (c.by_class[cl] || []).join(', ') || el('small', { style: 'color:var(--mute)' }, 'no subjects yet')));
   } catch {}
 }
-const syncYear = () => { const paper = $('#utype').value === 'papers'; $('#uyearbox').hidden = !paper; $('#uyear').required = paper; $('#uyear').max = new Date().getFullYear() + 1; };
+$('#cform').addEventListener('submit', async e => {
+  e.preventDefault();
+  const m = $('#cmsg'); m.className = ''; m.textContent = 'Saving…';
+  try {
+    const r = await call('/api/admin/catalog', 'POST', { class: $('#ccls').value, subject: $('#csub').value, chapter: $('#cchap').value });
+    m.className = 'ok'; m.textContent = `✓ ${r.class}${r.subject ? ' › ' + r.subject : ''}${r.chapter ? ' › ' + r.chapter : ''} added` + (r.drive ? ' (folder created in Google Drive).' : '.');
+    $('#csub').value = ''; $('#cchap').value = ''; loadCatalog();
+  } catch (x) { m.className = 'err'; m.textContent = '⚠ ' + x.message; }
+});
+const syncYear = () => { const t = $('#utype').value; $('#uyearbox').hidden = t !== 'papers' && t !== ''; $('#uyear').required = t === 'papers'; $('#uyear').max = new Date().getFullYear() + 1; };
 $('#utype').addEventListener('change', syncYear); syncYear();
 $('#uform').addEventListener('submit', async e => {
   e.preventDefault();
   const files = $('#ufile').files; if (!files.length) return;
   const fd = new FormData();
   for (const f of files) fd.append('file', f);
-  fd.append('class', $('#ucls').value); fd.append('subject', $('#usub').value); fd.append('type', $('#utype').value); fd.append('title', $('#utitle').value);
-  fd.append('year', $('#utype').value === 'papers' ? $('#uyear').value : ''); fd.append('difficulty', $('#udiff').value); fd.append('author', $('#uauthor').value);
+  fd.append('class', $('#ucls').value); fd.append('subject', $('#usub').value); fd.append('type', $('#utype').value); fd.append('chapter', $('#uchap').value); fd.append('title', $('#utitle').value);
+  fd.append('year', $('#uyearbox').hidden ? '' : $('#uyear').value); fd.append('difficulty', $('#udiff').value); fd.append('author', $('#uauthor').value);
   $('#ubtn').disabled = true; $('#umsg').className = ''; $('#umsg').textContent = 'Uploading…';
   try {
     const r = await call('/api/admin/uploads', 'POST', null, fd);
     $('#umsg').className = 'ok';
-    $('#umsg').textContent = `✓ ${r.count} file${r.count === 1 ? '' : 's'} uploaded` + (r.where === 'drive' ? ' to Google Drive (' + $('#ucls').value.trim() + ' › ' + $('#usub').value.trim() + ').' : ' (saved in the portal).');
-    $('#ufile').value = ''; $('#utitle').value = ''; loadUploads();
+    $('#umsg').textContent = `✓ ${r.count} file${r.count === 1 ? '' : 's'} uploaded` + (r.where === 'drive' ? ' to Google Drive' : ' (saved in the portal)') + (r.filed && r.filed.length ? ' — filed as: ' + [...new Set(r.filed)].join('; ') : '') + '.';
+    $('#ufile').value = ''; $('#utitle').value = ''; $('#uchap').value = ''; loadUploads();
   } catch (x) { $('#umsg').className = 'err'; $('#umsg').textContent = '⚠ ' + x.message; }
   $('#ubtn').disabled = false;
 });
@@ -234,22 +298,22 @@ async function loadTokens() {
         el('td', { className: expired ? 'err' : '' }, t.expires ? t.expires.slice(0, 10) + (expired ? ' (expired)' : '') : 'never'),
         el('td', {}, el('button', { className: 'btn', onclick: async () => {
           if (!confirm(`Revoke "${t.name}"? The app using it stops working immediately.`)) return;
-          try { await call('/api/admin/tokens/' + t.id, 'DELETE'); $('#tnew').hidden = true; $('#tval').value = ''; loadTokens(); } catch (x) { alert(x.message); }
+          try { await call('/api/admin/tokens/' + t.id, 'DELETE'); $('#toknew').hidden = true; $('#tokval').value = ''; loadTokens(); } catch (x) { alert(x.message); }
         } }, 'Revoke'))));
     }
   } catch {}
 }
-$('#tform').addEventListener('submit', async e => {
-  e.preventDefault(); $('#tmsg').className = ''; $('#tmsg').textContent = '';
+$('#tokform').addEventListener('submit', async e => {
+  e.preventDefault(); $('#tokmsg').className = ''; $('#tokmsg').textContent = '';
   try {
-    const r = await call('/api/admin/tokens', 'POST', { name: $('#tname').value, scope: $('#tscope').value, days: Number($('#tdays').value) });
-    e.target.reset(); $('#tval').value = r.token; $('#tnew').hidden = false; $('#tval').select(); loadTokens();
-  } catch (x) { $('#tmsg').className = 'err'; $('#tmsg').textContent = '⚠ ' + x.message; }
+    const r = await call('/api/admin/tokens', 'POST', { name: $('#tokname').value, scope: $('#tokscope').value, days: Number($('#tokdays').value) });
+    e.target.reset(); $('#tokval').value = r.token; $('#toknew').hidden = false; $('#tokval').select(); loadTokens();
+  } catch (x) { $('#tokmsg').className = 'err'; $('#tokmsg').textContent = '⚠ ' + x.message; }
 });
-$('#tcopy').onclick = async () => {
-  $('#tval').select();
-  try { await navigator.clipboard.writeText($('#tval').value); $('#tcopy').textContent = 'Copied ✓'; } catch { $('#tcopy').textContent = 'Press Ctrl/⌘+C'; }
-  setTimeout(() => { $('#tcopy').textContent = 'Copy'; }, 2000);
+$('#tokcopy').onclick = async () => {
+  $('#tokval').select();
+  try { await navigator.clipboard.writeText($('#tokval').value); $('#tokcopy').textContent = 'Copied ✓'; } catch { $('#tokcopy').textContent = 'Press Ctrl/⌘+C'; }
+  setTimeout(() => { $('#tokcopy').textContent = 'Copy'; }, 2000);
 };
 document.querySelector('[data-tab=api]').addEventListener('click', loadTokens);
 
@@ -264,9 +328,9 @@ $('#sync').onclick = async () => {
 async function loadStaff() {
   try {
     const d = await call('/api/admin/staff'); const tb = $('#stafflist'); tb.replaceChildren();
-    if (!d.items.length) tb.append(el('tr', {}, el('td', { colSpan: 4, style: 'color:var(--mute)' }, 'No teacher accounts yet.')));
+    if (!d.items.length) tb.append(el('tr', {}, el('td', { colSpan: 5, style: 'color:var(--mute)' }, 'No teacher accounts yet.')));
     for (const u of d.items) {
-      tb.append(el('tr', {}, el('td', {}, u.name), el('td', {}, u.username), el('td', {}, u.phone || '–'),
+      tb.append(el('tr', {}, el('td', {}, u.name), el('td', {}, u.username), el('td', {}, u.phone || '–'), el('td', {}, u.email || '–'),
         el('td', {}, el('button', { className: 'btn', onclick: async () => { if (confirm(`Remove ${u.name}'s admin account?`)) { await call('/api/admin/staff/' + u.id, 'DELETE'); loadStaff(); } } }, 'Remove'))));
     }
   } catch {}
@@ -274,7 +338,7 @@ async function loadStaff() {
 $('#sform').addEventListener('submit', async e => {
   e.preventDefault(); $('#stmsg').className = ''; $('#stmsg').textContent = '';
   try {
-    await call('/api/admin/staff', 'POST', { name: $('#sname').value, username: $('#suser').value, phone: $('#sphone').value, password: $('#spw').value });
+    await call('/api/admin/staff', 'POST', { name: $('#sname').value, username: $('#suser').value, phone: $('#sphone').value, email: $('#semail').value, password: $('#spw').value });
     e.target.reset(); $('#stmsg').className = 'ok'; $('#stmsg').textContent = '✓ Account created.'; loadStaff();
   } catch (x) { $('#stmsg').className = 'err'; $('#stmsg').textContent = '⚠ ' + x.message; }
 });

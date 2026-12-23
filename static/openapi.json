@@ -57,14 +57,7 @@
        "string",
        "null"
       ],
-      "enum": [
-       "notes",
-       "papers",
-       "revision",
-       "worksheets",
-       "qbank",
-       null
-      ]
+      "description": "Type id from /api/v1/material-types: notes, papers, revision, worksheets, qbank, or a custom \"c-...\" id."
      },
      "material_label": {
       "type": [
@@ -268,13 +261,7 @@
       "description": "Filter by material type",
       "schema": {
        "type": "string",
-       "enum": [
-        "notes",
-        "papers",
-        "revision",
-        "worksheets",
-        "qbank"
-       ]
+       "description": "Type id from /api/v1/material-types: notes, papers, revision, worksheets, qbank, or a custom \"c-...\" id."
       }
      },
      {
@@ -405,13 +392,7 @@
       "in": "query",
       "schema": {
        "type": "string",
-       "enum": [
-        "notes",
-        "papers",
-        "revision",
-        "worksheets",
-        "qbank"
-       ]
+       "description": "Type id from /api/v1/material-types: notes, papers, revision, worksheets, qbank, or a custom \"c-...\" id."
       }
      },
      {
@@ -472,13 +453,7 @@
       "description": "Filter by material type",
       "schema": {
        "type": "string",
-       "enum": [
-        "notes",
-        "papers",
-        "revision",
-        "worksheets",
-        "qbank"
-       ]
+       "description": "Type id from /api/v1/material-types: notes, papers, revision, worksheets, qbank, or a custom \"c-...\" id."
       }
      },
      {
@@ -626,22 +601,15 @@
          },
          "class": {
           "type": "string",
-          "description": "e.g. 10 or Class 10"
+          "description": "e.g. 10 or Class 10 Left out: detected from the file name."
          },
          "subject": {
           "type": "string",
-          "description": "e.g. Science"
+          "description": "e.g. Science Left out: detected from the file name."
          },
          "type": {
           "type": "string",
-          "description": "Material type",
-          "enum": [
-           "notes",
-           "papers",
-           "revision",
-           "worksheets",
-           "qbank"
-          ]
+          "description": "Material type Type id from /api/v1/material-types: notes, papers, revision, worksheets, qbank, or a custom \"c-...\" id. Left out: detected from the file name."
          },
          "title": {
           "type": "string",
@@ -649,7 +617,7 @@
          },
          "year": {
           "type": "integer",
-          "description": "Exam year. Required when type is papers"
+          "description": "Exam year. A past paper needs one, here or in the file name"
          },
          "difficulty": {
           "type": "string",
@@ -663,13 +631,14 @@
          "author": {
           "type": "string",
           "description": "Optional, up to 80 characters"
+         },
+         "chapter": {
+          "type": "string",
+          "description": "Optional chapter or topic; detected from the file name"
          }
         },
         "required": [
-         "file",
-         "class",
-         "subject",
-         "type"
+         "file"
         ]
        }
       }
@@ -769,14 +738,7 @@
          },
          "type": {
           "type": "string",
-          "description": "Material type",
-          "enum": [
-           "notes",
-           "papers",
-           "revision",
-           "worksheets",
-           "qbank"
-          ]
+          "description": "Material type Type id from /api/v1/material-types: notes, papers, revision, worksheets, qbank, or a custom \"c-...\" id."
          },
          "year": {
           "type": "integer",

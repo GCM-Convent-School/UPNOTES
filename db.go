@@ -86,6 +86,7 @@ func openDB(path string) (*DB, error) {
 		d.Close()
 		return nil, err
 	}
+	db.loadTypes()
 	return db, nil
 }
 
@@ -513,8 +514,8 @@ func (d *DB) facets(o ListOpts) Facets {
 	for _, t := range d.facetQuery("n.material", w, a) {
 		have[t.Name] = t.Count
 	}
-	for _, k := range materialKeys {
-		f.Types = append(f.Types, Facet{Name: k, Count: have[k]})
+	for _, t := range typeList() {
+		f.Types = append(f.Types, Facet{Name: t.Key, Count: have[t.Key]})
 	}
 	const metaCol = "(SELECT m.%s FROM file_meta m WHERE m.file_id=n.id)"
 	w, a = whereFor(o, "year")

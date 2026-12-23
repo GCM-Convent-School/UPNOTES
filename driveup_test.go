@@ -125,7 +125,7 @@ func TestDriveUploadRenameDelete(t *testing.T) {
 	}
 
 	pdf := []byte("%PDF-1.4\nhello\n%%EOF")
-	id, err := a.uploadToDrive(context.Background(), bytes.NewReader(pdf), int64(len(pdf)), "my notes.pdf", "", normClass("class 10"), normSubject("science"), "papers")
+	id, err := a.uploadToDrive(context.Background(), bytes.NewReader(pdf), int64(len(pdf)), "my notes.pdf", "", normClass("class 10"), normSubject("science"), "papers", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,14 +147,14 @@ func TestDriveUploadRenameDelete(t *testing.T) {
 	}
 	// second upload reuses the same folders
 	before := len(md.files)
-	if _, err := a.uploadToDrive(context.Background(), bytes.NewReader(pdf), int64(len(pdf)), "b.pdf", "Second", "Class 10", "Science", "papers"); err != nil {
+	if _, err := a.uploadToDrive(context.Background(), bytes.NewReader(pdf), int64(len(pdf)), "b.pdf", "Second", "Class 10", "Science", "papers", ""); err != nil {
 		t.Fatal(err)
 	}
 	if len(md.files) != before+1 {
 		t.Fatalf("folders were duplicated: %d -> %d", before, len(md.files))
 	}
 	// not a PDF is refused before anything is sent
-	if _, err := a.uploadToDrive(context.Background(), strings.NewReader("hello"), 5, "x.pdf", "", "Class 10", "Science", "notes"); err == nil {
+	if _, err := a.uploadToDrive(context.Background(), strings.NewReader("hello"), 5, "x.pdf", "", "Class 10", "Science", "notes", ""); err == nil {
 		t.Fatal("non-PDF accepted")
 	}
 	// rename through the admin handler -> renamed in Drive and in the portal

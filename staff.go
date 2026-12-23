@@ -24,6 +24,7 @@ const (
 )
 
 // normPhone keeps the digits of a mobile number (last 10, so +91 / 0 prefixes do not matter).
+
 func normPhone(s string) string {
 	var b strings.Builder
 	for _, r := range s {
@@ -63,7 +64,7 @@ func (d *DB) migrateAccounts() error {
 		}
 	}
 	rows.Close()
-	for col, def := range map[string]string{"role": "TEXT NOT NULL DEFAULT 'student'", "phone": "TEXT NOT NULL DEFAULT ''"} {
+	for col, def := range map[string]string{"role": "TEXT NOT NULL DEFAULT 'student'", "phone": "TEXT NOT NULL DEFAULT ''", "email": "TEXT NOT NULL DEFAULT ''"} {
 		if !have[col] {
 			if _, err := d.Exec(`ALTER TABLE users ADD COLUMN ` + col + ` ` + def); err != nil {
 				return err
@@ -71,6 +72,9 @@ func (d *DB) migrateAccounts() error {
 		}
 	}
 	if _, err = d.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone ON users(phone) WHERE phone<>''`); err != nil {
+		return err
+	}
+	if _, err = d.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email) WHERE email<>''`); err != nil {
 		return err
 	}
 	var hasName int
@@ -81,12 +85,12 @@ func (d *DB) migrateAccounts() error {
 	return err
 }
 
-func (d *DB) createStaff(name, username, phone, password string) (int64, error) {
+func (d *DB) createStaff(name, username, phone, email, password string) (int64, error) {
 	id, err := d.createUser(username, name, "", password)
 	if err != nil {
 		return 0, err
 	}
-	if _, err := d.Exec(`UPDATE users SET role='admin',phone=? WHERE id=?`, phone, id); err != nil {
+	if _, err := d.Exec(`UPDATE users SET role='admin',phone=?,email=? WHERE id=?`, phone, email, id); err != nil {
 		d.Exec(`DELETE FROM users WHERE id=?`, id)
 		return 0, err
 	}
@@ -109,7 +113,7 @@ func (a *App) bootstrapAdmin() {
 		return
 	}
 	phone := normPhone(env("ADMIN_PHONE", ""))
-	if _, err := a.db.createStaff(env("ADMIN_NAME", "Administrator"), u, phone, p); err != nil {
+	if _, err := a.db.createStaff(env("ADMIN_NAME", "Administrator"), u, phone, strings.ToLower(strings.TrimSpace(env("ADMIN_EMAIL", ""))), p); err != nil {
 		log.Printf("could not create the admin account: %v", err)
 		return
 	}
@@ -149,7 +153,7 @@ func (a *App) adminListStaff(w http.ResponseWriter, r *http.Request) {
 	if !a.tokenOnly(w, r) {
 		return
 	}
-	rows, err := a.db.Query(`SELECT id,username,name,phone,created,last_seen FROM users WHERE role='admin' ORDER BY created`)
+	rows, err := a.db.Query(`SELECT id,username,name,phone,email,created,last_seen FROM users WHERE role='admin' ORDER BY created`)
 	if err != nil {
 		jerr(w, 500, "database error")
 		return
@@ -158,9 +162,9 @@ func (a *App) adminListStaff(w http.ResponseWriter, r *http.Request) {
 	out := []map[string]any{}
 	for rows.Next() {
 		var id int64
-		var un, name, phone, created, seen string
-		if rows.Scan(&id, &un, &name, &phone, &created, &seen) == nil {
-			out = append(out, map[string]any{"id": id, "username": un, "name": name, "phone": phone, "created": created, "last_seen": seen})
+		var un, name, phone, email, created, seen string
+		if rows.Scan(&id, &un, &name, &phone, &email, &created, &seen) == nil {
+			out = append(out, map[string]any{"id": id, "username": un, "name": name, "phone": phone, "email": email, "created": created, "last_seen": seen})
 		}
 	}
 	writeJSON(w, 200, map[string]any{"items": out})
@@ -170,19 +174,23 @@ func (a *App) adminAddStaff(w http.ResponseWriter, r *http.Request) {
 	if !a.tokenOnly(w, r) {
 		return
 	}
-	var in struct{ Name, Username, Phone, Password string }
+	var in struct{ Name, Username, Phone, Email, Password string }
 	if !readJSON(w, r, &in, 2048) {
 		return
 	}
 	name := cleanText(in.Name, 60)
 	username := strings.ToLower(strings.TrimSpace(in.Username))
 	phone := normPhone(in.Phone)
+	email := strings.ToLower(strings.TrimSpace(in.Email))
 	switch {
 	case utf8.RuneCountInString(name) < 2:
 		jerr(w, 400, "please enter the teacher's name")
 		return
 	case !usernameRe.MatchString(username) || allDigits(username):
 		jerr(w, 400, "username must be 3–30 letters/numbers (with at least one letter)")
+		return
+	case email != "" && !emailRe.MatchString(email):
+		jerr(w, 400, "that email address does not look right")
 		return
 	case in.Phone != "" && len(phone) != 10:
 		jerr(w, 400, "mobile number must have 10 digits")
@@ -191,10 +199,10 @@ func (a *App) adminAddStaff(w http.ResponseWriter, r *http.Request) {
 		jerr(w, 400, "password must be at least 6 characters")
 		return
 	}
-	id, err := a.db.createStaff(name, username, phone, in.Password)
+	id, err := a.db.createStaff(name, username, phone, email, in.Password)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
-			jerr(w, 409, "that username or mobile number is already in use")
+			jerr(w, 409, "that username, mobile number or email is already in use")
 		} else {
 			jerr(w, 500, "could not create the account")
 		}
@@ -236,10 +244,7 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request) {
 	defer r.MultipartForm.RemoveAll()
 	class, subject := normClass(r.FormValue("class")), normSubject(r.FormValue("subject"))
 	typ := validType(r.FormValue("type"))
-	if class == "" || subject == "" || typ == "" {
-		jerr(w, 400, "choose the class, subject and type of these notes")
-		return
-	}
+	chapter := normChapter(r.FormValue("chapter"))
 	year, err := parseYear(r.FormValue("year"))
 	if err != nil {
 		jerr(w, 400, err.Error())
@@ -250,11 +255,8 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request) {
 		jerr(w, 400, err.Error())
 		return
 	}
-	if typ == "papers" && year == 0 {
-		jerr(w, 400, "enter the year of the past paper")
-		return
-	}
-	meta := Meta{Year: year, Difficulty: level, Author: cleanAuthor(r.FormValue("author"))}
+	author := cleanAuthor(r.FormValue("author"))
+	// Anything left blank (or "auto") is worked out per file from its name; see autoclass.go.
 	files := r.MultipartForm.File["file"]
 	if len(files) == 0 || len(files) > 20 {
 		jerr(w, 400, "choose 1–20 PDF files")
@@ -273,25 +275,72 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	var ids []string
-	for _, fh := range files {
+	// every past paper needs a year: the one given, else one in the file name. Checked before anything is stored.
+	years := make([]int, len(files))
+	for i, fh := range files {
+		years[i] = year
+		_, _, ft := detectNotes(fh.Filename, title)
+		if typ != "" {
+			ft = typ
+		}
+		if ft == "papers" && year == 0 {
+			if years[i] = yearInName(fh.Filename + " " + title); years[i] == 0 {
+				jerr(w, 400, "enter the year of the past paper")
+				return
+			}
+		}
+	}
+	var ids, filed []string
+	for i, fh := range files {
 		f, err := fh.Open()
 		if err != nil {
 			jerr(w, 400, "could not read the upload")
 			return
 		}
 		var id string
-		if toDrive {
-			id, err = a.uploadToDrive(ctx, f, fh.Size, fh.Filename, title, class, subject, typ)
-		} else {
-			id, err = a.storeUpload(f, fh.Filename, title, class, subject, typ)
+		dc, ds, dt := detectNotes(fh.Filename, title)
+		fc, fs, ft := class, subject, typ
+		if fc == "" {
+			fc = normClass(dc)
 		}
+		if fs == "" {
+			fs = normSubject(ds)
+		}
+		fch := chapter
+		if fch == "" {
+			fch = detectChapter(fh.Filename, title)
+		}
+		if ft == "" {
+			ft = dt
+		}
+		if ft == "" {
+			ft = "notes"
+		}
+		if fc == "" {
+			fc = unsortedClass
+		}
+		if fs == "" {
+			fs = unsortedSubject
+		}
+		if toDrive {
+			id, err = a.uploadToDrive(ctx, f, fh.Size, fh.Filename, title, fc, fs, ft, fch)
+		} else {
+			id, err = a.storeUpload(f, fh.Filename, title, fc, fs, ft, fch)
+		}
+		where := fc + " › " + fs + " › " + typeLabel(ft)
+		if fch != "" {
+			where += " › " + fch
+			if err == nil {
+				a.db.Exec(`INSERT OR IGNORE INTO chapters(class_name,subject,chapter) VALUES(?,?,?)`, fc, fs, fch)
+			}
+		}
+		filed = append(filed, where)
 		f.Close()
 		if err != nil {
 			jerr(w, 400, fh.Filename+": "+err.Error())
 			return
 		}
-		if err := a.db.setMeta(id, meta); err != nil {
+		if err := a.db.setMeta(id, Meta{Year: years[i], Difficulty: level, Author: author}); err != nil {
 			jerr(w, 500, "uploaded, but year/difficulty/author could not be saved")
 			return
 		}
@@ -301,7 +350,7 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request) {
 	if toDrive {
 		where = "drive"
 	}
-	writeJSON(w, 201, map[string]any{"ids": ids, "count": len(ids), "where": where})
+	writeJSON(w, 201, map[string]any{"ids": ids, "count": len(ids), "where": where, "filed": filed})
 }
 
 func (a *App) adminListUploads(w http.ResponseWriter, r *http.Request) {
@@ -366,7 +415,7 @@ func (a *App) deleteUpload(w http.ResponseWriter, r *http.Request) {
 }
 
 // storeUpload saves a PDF stream into the uploads folder and lists it for students.
-func (a *App) storeUpload(src io.Reader, filename, title, class, subject, typ string) (string, error) {
+func (a *App) storeUpload(src io.Reader, filename, title, class, subject, typ, chapter string) (string, error) {
 	br := bufio.NewReader(src)
 	if head, err := br.Peek(5); err != nil || string(head) != "%PDF-" {
 		return "", errors.New("not a PDF file")
@@ -393,7 +442,7 @@ func (a *App) storeUpload(src io.Reader, filename, title, class, subject, typ st
 		name = "Untitled notes"
 	}
 	_, err = a.db.Exec(`INSERT INTO nodes(id,parent_id,name,is_folder,size,modified,material,path,class_name,subject,seen) VALUES(?,?,?,?,?,?,?,?,?,?,1)`,
-		id, "root", name+".pdf", 0, size, now(), typ, "Uploaded / "+class+" / "+subject, class, subject)
+		id, "root", name+".pdf", 0, size, now(), typ, strings.Join(compact("Uploaded", class, subject, chapter), " / "), class, subject)
 	if err != nil {
 		os.Remove(dst)
 		return "", errors.New("database error")
@@ -538,6 +587,17 @@ func (a *App) assign(w http.ResponseWriter, r *http.Request) {
 			id, cls, sub, typ, keepName, keepName, keepName, map[bool]string{true: "yes", false: "no"}[res["renamed_in_drive"] == true])
 	}
 	writeJSON(w, 200, res)
+}
+
+// compact drops empty strings.
+func compact(parts ...string) []string {
+	out := parts[:0:0]
+	for _, p := range parts {
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func (a *App) addMeta(items []map[string]any) {

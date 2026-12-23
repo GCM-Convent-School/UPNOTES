@@ -22,13 +22,18 @@
           <p style="text-align:center;margin:10px 0 0"><a href="#" id="resend" class="link">Send a new code</a> · <a href="#" id="changeNum" class="link">Change number</a></p>
         </div>
       </div>
+      <div id="byEmail" hidden>
+        <label class="fld"><span>Admin email</span><input id="aemail" type="email" autocomplete="username" placeholder="name@gcmconventschool.in"></label>
+        <label class="fld"><span>Password</span><input id="apw" type="password" autocomplete="current-password"></label>
+        <button class="btn pri wide" type="submit">Sign in</button>
+      </div>
       <div id="byToken" hidden>
         <label class="fld"><span>Admin token (<code>ADMIN_TOKEN</code> in the server's <code>.env</code>)</span><input type="password" id="tok" autocomplete="off"></label>
         <button class="btn pri wide" type="submit">Sign in</button>
       </div>
     </form>
     <p id="lerr" class="err"></p>
-    <p style="text-align:center;margin:0"><a href="#" id="swap" class="link">Use the admin token instead</a></p>
+    <p style="text-align:center;margin:0"><a href="#" data-mode="otp" class="link mode">Mobile OTP</a> · <a href="#" data-mode="email" class="link mode">Email &amp; password</a> · <a href="#" data-mode="token" class="link mode">Admin token</a></p>
   </div>
 
   <div id="dash" hidden>
@@ -41,6 +46,7 @@
       <button data-tab="api">🔑 API tokens</button>
       <button data-tab="sync">🔄 Drive sync</button>
       <button data-tab="staff" id="staffTab" hidden>👩‍🏫 Teachers</button>
+      <button data-tab="settings">⚙️ Settings</button>
     </nav>
 
     <section data-panel="notices" class="panel">
@@ -59,19 +65,35 @@
       <div id="nlist"></div>
     </section>
 
+    <section data-panel="settings" class="panel" hidden>
+      <h2 style="margin-top:0">Settings</h2>
+      <h3>Note types</h3>
+      <p style="color:var(--mute);margin-top:0">The kinds of notes students can filter by, for example Class Notes or Past Papers. Rename any of them, or add your own such as “Chapterwise Notes”. A type you add gets its own folder in Google Drive on the next upload. The four built-in types can be renamed but not deleted. Deleting a type you added moves its notes back to Class Notes.</p>
+      <div id="tlist"></div>
+      <form id="tform" class="aform">
+        <div class="grid3">
+          <label class="fld"><span>Add a new type</span><input id="tnew" maxlength="40" placeholder="e.g. Chapterwise Notes" required></label>
+          <div class="arow" style="align-items:flex-end"><button class="btn pri" type="submit">Add type</button></div>
+        </div>
+      </form>
+      <p id="tmsg"></p>
+    </section>
+
     <section data-panel="upload" class="panel" hidden>
       <h2 style="margin-top:0">Upload notes</h2>
-      <p style="color:var(--mute);margin-top:0">PDF files only (up to 25 MB each). Students see them straight away under the class, subject and type you choose.</p>
+      <p style="color:var(--mute);margin-top:0">PDF files only (up to 25 MB each). Leave class, subject and type blank to file them automatically from the file name (e.g. “Class 9 Maths worksheet 2.pdf”). Folders are created in your Drive as needed; anything unrecognised goes to Unsorted › General.</p>
       <p id="udest" class="udest"></p>
       <form id="uform" class="aform">
         <label class="fld" id="pcfile"><span>PDF file(s)</span><input type="file" id="ufile" accept="application/pdf,.pdf" multiple required></label>
         <div class="grid3">
-          <label class="fld"><span>Class</span><input id="ucls" list="clsList" placeholder="e.g. 10 or Class 10" maxlength="30" required></label>
-          <label class="fld"><span>Subject</span><input id="usub" list="subList" placeholder="e.g. Science" maxlength="40" required></label>
-          <label class="fld"><span>Type</span><select id="utype" required>
-            <option value="notes">Class Notes</option><option value="papers">Past Papers</option>
-            <option value="revision">Revision Summaries</option><option value="worksheets">Worksheets</option><option value="qbank">Question Bank</option></select></label>
+          <label class="fld"><span>Class</span><select id="ucls">
+            <option value="">Auto-detect from file name</option>
+            <option>Class 6</option><option>Class 7</option><option>Class 8</option><option>Class 9</option><option>Class 10</option></select></label>
+          <label class="fld"><span>Subject</span><input id="usub" list="subList" placeholder="Auto-detect, or e.g. Science" maxlength="40"></label>
+          <label class="fld"><span>Type</span><select id="utype">
+            <option value="">Auto-detect</option></select></label>
         </div>
+        <label class="fld"><span>Chapter / topic (optional — for chapter-wise notes; auto-detected from names like “Chapter 3”)</span><input id="uchap" list="chList" placeholder="e.g. Chapter 3 or Light — Reflection" maxlength="60"></label>
         <div class="grid3">
           <label class="fld" id="uyearbox" hidden><span>Year of the paper</span><input id="uyear" type="number" inputmode="numeric" min="1990" placeholder="e.g. 2025"></label>
           <label class="fld"><span>Difficulty (optional)</span><select id="udiff"><option value="">Not set</option><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option></select></label>
@@ -79,9 +101,21 @@
         </div>
         <datalist id="authList"></datalist>
         <label class="fld"><span>Title (optional — uses the file name if empty; only for a single file)</span><input id="utitle" maxlength="120"></label>
-        <datalist id="clsList"></datalist><datalist id="subList"></datalist>
+        <datalist id="clsList"></datalist><datalist id="subList"></datalist><datalist id="chList"></datalist>
         <div class="arow"><span id="umsg"></span><button class="btn pri" type="submit" id="ubtn">Upload</button></div>
       </form>
+      <h3>Add a class or subject</h3>
+      <p style="color:var(--mute);margin-top:0">Any admin can add these. Leave Subject empty to add just a class; add a chapter to prepare chapter-wise notes. They appear in the lists above, and the folders are created in Google Drive when it is connected for uploads.</p>
+      <form id="cform" class="aform">
+        <div class="grid3">
+          <label class="fld"><span>Class</span><input id="ccls" list="clsList" placeholder="e.g. 7 or Class 7" maxlength="30" required></label>
+          <label class="fld"><span>Subject (optional)</span><input id="csub" list="subList" placeholder="e.g. Science" maxlength="40"></label>
+          <label class="fld"><span>Chapter (optional, needs a subject)</span><input id="cchap" list="chList" placeholder="e.g. Chapter 4" maxlength="60"></label>
+          <div class="arow" style="align-items:flex-end"><button class="btn pri" type="submit">Add</button></div>
+        </div>
+        <span id="cmsg"></span>
+      </form>
+      <div id="cat" style="margin-bottom:14px"></div>
       <h3>Uploaded from here</h3>
       <div id="ulist"></div>
     </section>
@@ -108,17 +142,17 @@
     <section data-panel="api" class="panel" hidden>
       <h2 style="margin-top:0">API tokens</h2>
       <p style="color:var(--mute);margin-top:0">Create one token for each app that connects to this portal. See the <a href="/api/docs" target="_blank" rel="noopener" class="link">API documentation</a>.</p>
-      <form id="tform" class="aform">
+      <form id="tokform" class="aform">
         <div class="grid3">
-          <label class="fld"><span>Name (which app is it for?)</span><input id="tname" required minlength="2" maxlength="60" placeholder="e.g. School mobile app" autocomplete="off"></label>
-          <label class="fld"><span>Access</span><select id="tscope"><option value="read">Read only</option><option value="write">Read &amp; write (upload, edit, delete)</option></select></label>
-          <label class="fld"><span>Expires</span><select id="tdays"><option value="90">In 90 days</option><option value="30">In 30 days</option><option value="365">In 1 year</option><option value="0">Never</option></select></label>
+          <label class="fld"><span>Name (which app is it for?)</span><input id="tokname" required minlength="2" maxlength="60" placeholder="e.g. School mobile app" autocomplete="off"></label>
+          <label class="fld"><span>Access</span><select id="tokscope"><option value="read">Read only</option><option value="write">Read &amp; write (upload, edit, delete)</option></select></label>
+          <label class="fld"><span>Expires</span><select id="tokdays"><option value="90">In 90 days</option><option value="30">In 30 days</option><option value="365">In 1 year</option><option value="0">Never</option></select></label>
         </div>
-        <div class="arow"><span id="tmsg"></span><button class="btn pri" type="submit">Generate token</button></div>
+        <div class="arow"><span id="tokmsg"></span><button class="btn pri" type="submit">Generate token</button></div>
       </form>
-      <div id="tnew" class="gsteps" hidden style="margin-top:12px">
+      <div id="toknew" class="gsteps" hidden style="margin-top:12px">
         <b>Copy this token now. It will not be shown again.</b>
-        <div class="arow" style="margin-top:8px"><input id="tval" readonly aria-label="New API token" style="flex:1;min-width:220px;padding:9px 12px;border:1px solid var(--line);border-radius:var(--r-sm);font:inherit"><button class="btn pri" type="button" id="tcopy">Copy</button></div>
+        <div class="arow" style="margin-top:8px"><input id="tokval" readonly aria-label="New API token" style="flex:1;min-width:220px;padding:9px 12px;border:1px solid var(--line);border-radius:var(--r-sm);font:inherit"><button class="btn pri" type="button" id="tokcopy">Copy</button></div>
       </div>
       <h3>Active and expired tokens</h3>
       <div class="tscroll"><table><thead><tr><th>Name</th><th>Token</th><th>Access</th><th>Created by</th><th>Last used (UTC)</th><th>Expires</th><th></th></tr></thead><tbody id="toks"></tbody></table></div>
@@ -174,13 +208,14 @@
         <div class="grid3">
           <label class="fld"><span>Name</span><input id="sname" required maxlength="60"></label>
           <label class="fld"><span>Username</span><input id="suser" required maxlength="30" autocomplete="off"></label>
-          <label class="fld"><span>Mobile number (optional)</span><input id="sphone" inputmode="tel" maxlength="16" placeholder="10 digits"></label>
+          <label class="fld"><span>Mobile number (for OTP sign-in)</span><input id="sphone" inputmode="tel" maxlength="16" placeholder="10 digits"></label>
+          <label class="fld"><span>Email (for email sign-in)</span><input id="semail" type="email" maxlength="120" placeholder="name@gcmconventschool.in"></label>
         </div>
         <div class="arow"><label class="fld" style="margin:0;flex:1;min-width:200px"><span>Password</span><input id="spw" type="password" required minlength="6" autocomplete="new-password"></label>
           <button class="btn pri" type="submit">Add account</button></div>
       </form>
       <p id="stmsg"></p>
-      <div class="tscroll"><table><thead><tr><th>Name</th><th>Username</th><th>Mobile</th><th></th></tr></thead><tbody id="stafflist"></tbody></table></div>
+      <div class="tscroll"><table><thead><tr><th>Name</th><th>Username</th><th>Mobile</th><th>Email</th><th></th></tr></thead><tbody id="stafflist"></tbody></table></div>
     </section>
   </div>
 </main>

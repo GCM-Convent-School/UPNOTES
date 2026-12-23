@@ -23,12 +23,25 @@ async function api(url, opts) {
 const LABELS = { notes: 'Class Notes', papers: 'Past Papers', revision: 'Revision Summaries', worksheets: 'Worksheets', qbank: 'Question Bank' };
 const LEVELS = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
 const ICONS = { notes: '📘', papers: '📝', revision: '💡', worksheets: '✏️', qbank: '🗂️' };
+// Types are managed by admins (Settings tab): LABELS is refilled from /api/types before the first page is drawn.
+function paintCounts() { if (counts) document.querySelectorAll('[data-count]').forEach(e => { if (e.dataset.count !== 'notices') e.textContent = counts[e.dataset.count] || ''; }); }
+async function loadTypes() {
+  try {
+    const d = await (await fetch('/api/types')).json();
+    for (const k of Object.keys(LABELS)) delete LABELS[k];
+    for (const t of d.types) LABELS[t.key] = t.label;
+    document.querySelectorAll('.menu a[data-nav^="type:"]').forEach(a => a.remove());
+    const nav = d.types.map(t => h('a', { href: '#/?type=' + t.key, 'data-nav': 'type:' + t.key },
+      h('i', null, ICONS[t.key] || '📑'), h('span', null, t.label === 'Revision Summaries' ? 'Revision' : t.label), h('em', { class: 'count', 'data-count': t.key })));
+    $('#typeTitle').after(...nav);
+    paintCounts();
+  } catch {}
+}
 const S = {
   type: sessionStorage.getItem('gcm_type') || '',
   sort: localStorage.getItem('gcm_sort') || 'name',
   view: localStorage.getItem('gcm_view') || 'grid',
 };
-if (!LABELS[S.type]) S.type = '';
 if (!['name', 'new', 'popular'].includes(S.sort)) S.sort = 'name';
 if (!['grid', 'list'].includes(S.view)) S.view = 'grid';
 const app = $('#app');
@@ -743,10 +756,10 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') menu(false);
 window.addEventListener('hashchange', () => { menu(false); route(); });
 api('/api/home').then(d => {
   libTotal = d.files; counts = d.counts;
-  document.querySelectorAll('[data-count]').forEach(e => { if (e.dataset.count !== 'notices') e.textContent = d.counts[e.dataset.count] || ''; });
+  paintCounts();
   updateSideProg();
 }).catch(() => {});
 fetchNotices().then(l => setNoticeCount(l.length));
 try { localStorage.removeItem('gcm_progress'); } catch {} // old browser-only progress is replaced by account progress
 updateSavedCount();
-loadMe().then(() => route());
+Promise.all([loadMe(), loadTypes()]).then(() => { if (!LABELS[S.type]) S.type = ''; route(); });

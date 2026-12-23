@@ -145,7 +145,7 @@ func TestAPITokensAndWrite(t *testing.T) {
 	want(c, 401, "token of a removed admin")
 
 	// the Students screen must not reach admin accounts
-	aid, err := db.createStaff("Teacher", "teacher1", "9876543210", "secret123")
+	aid, err := db.createStaff("Teacher", "teacher1", "9876543210", "", "secret123")
 	if err != nil {
 		t.Fatal(err)
 	}

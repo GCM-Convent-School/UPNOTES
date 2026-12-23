@@ -5,6 +5,7 @@ package main
 
 import (
 	"errors"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -39,6 +40,18 @@ func parseYear(s string) (int, error) {
 		return 0, errors.New("year must be between " + strconv.Itoa(minYear) + " and " + strconv.Itoa(last))
 	}
 	return y, nil
+}
+
+var yearRe = regexp.MustCompile(`(?:19|20)[0-9]{2}`)
+
+// yearInName picks an exam year out of a file name, or 0.
+func yearInName(name string) int {
+	for _, m := range yearRe.FindAllString(name, -1) {
+		if y, err := parseYear(m); err == nil && y != 0 {
+			return y
+		}
+	}
+	return 0
 }
 
 func parseDifficulty(s string) (string, error) {

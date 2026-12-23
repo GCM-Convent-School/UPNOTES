@@ -144,3 +144,37 @@ func (a *App) otpVerify(w http.ResponseWriter, r *http.Request) {
 	log.Printf("admin %q signed in with OTP", u.Username)
 	writeJSON(w, 200, map[string]any{"user": u})
 }
+
+// adminPasswordLogin: email + password for admin accounts that have an email saved.
+func (a *App) adminPasswordLogin(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Email, Password string }
+	if !readJSON(w, r, &in, 2048) {
+		return
+	}
+	email := strings.ToLower(strings.TrimSpace(in.Email))
+	if a.tooMany(w, "adm-ip:"+a.clientIP(r)) || a.tooMany(w, "adm-em:"+email) {
+		return
+	}
+	var u User
+	var salt, hash []byte
+	err := a.db.QueryRow(`SELECT id,username,name,class_name,role,pw_salt,pw_hash FROM users WHERE role='admin' AND email<>'' AND email=?`, email).
+		Scan(&u.ID, &u.Username, &u.Name, &u.Class, &u.Role, &salt, &hash)
+	if err != nil { // unknown email: spend the same time so emails can't be probed
+		hashPassword(in.Password, make([]byte, 16))
+		jerr(w, 401, "wrong email or password")
+		return
+	}
+	got, err := hashPassword(in.Password, salt)
+	if err != nil || subtle.ConstantTimeCompare(got, hash) != 1 {
+		jerr(w, 401, "wrong email or password")
+		return
+	}
+	tok, exp, err := a.db.newSession(u.ID)
+	if err != nil {
+		jerr(w, 500, "could not sign in")
+		return
+	}
+	a.setSessionCookie(w, r, tok, exp)
+	log.Printf("admin %q signed in with email", u.Username)
+	writeJSON(w, 200, map[string]any{"user": u})
+}
