@@ -36,7 +36,8 @@ A token is required for every endpoint except `health` and the spec. Keys listed
 | `GET /api/v1/sync` | Sync status/history (error details only for read & write) |
 | `POST /api/v1/files` ✎ | Upload PDFs (multipart: `file`, `class`, `subject`, `type`, `year` (past papers), optional `difficulty`, `author`, `title`) |
 | `PATCH /api/v1/files/{id}` ✎ | Change `name`, `class`, `subject`, `type`, `year`, `difficulty` or `author` |
-| `DELETE /api/v1/files/{id}` ✎ | Delete an uploaded file (not files synced from Drive) |
+| `DELETE /api/v1/files/{id}` ✎ | Delete any file; its Google Drive copy goes to the Drive trash (30 days to recover) |
+| `GET /api/v1/export` | Every file as one JSON document; same filters as `/files` (`year`, `subject`, `class`, `type`, `difficulty`, `author`, `q`), `download=1` to save it |
 | `POST /api/v1/notices` ✎ | Post a notice (`title`, `body`, optional `pinned`, `expires`) |
 | `DELETE /api/v1/notices/{id}` ✎ | Delete a notice |
 | `POST /api/v1/notices/{id}/pin` ✎ | Pin or unpin (`pinned`) |
@@ -53,6 +54,12 @@ curl -H "X-API-Key: $KEY" "$BASE/api/v1/folders/FOLDER_ID?type=notes&limit=50"
 
 # Search past papers about maths
 curl -H "X-API-Key: $KEY" "$BASE/api/v1/files?q=maths&type=papers"
+
+# The whole library, or a slice of it
+curl -H "X-API-Key: $KEY" "$BASE/api/v1/export?year=2025&subject=Science"
+
+# Delete a file, here and in Google Drive
+curl -X DELETE -H "X-API-Key: $KEY" $BASE/api/v1/files/FILE_ID    # read & write token
 
 # Refresh right after a teacher uploads
 curl -X POST -H "X-API-Key: $KEY" $BASE/api/v1/sync    # read & write token

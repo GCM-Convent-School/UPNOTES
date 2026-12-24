@@ -47,7 +47,7 @@ func (a *App) registerV1Write(mux *http.ServeMux) {
 	for pattern, h := range map[string]http.HandlerFunc{
 		"POST /api/v1/files":            a.upload,
 		"PATCH /api/v1/files/{id}":      a.v1UpdateFile,
-		"DELETE /api/v1/files/{id}":     a.deleteUpload,
+		"DELETE /api/v1/files/{id}":     a.v1DeleteFile,
 		"POST /api/v1/notices":          a.addNotice,
 		"DELETE /api/v1/notices/{id}":   a.deleteNotice,
 		"POST /api/v1/notices/{id}/pin": a.pinNotice,
@@ -87,4 +87,19 @@ func (a *App) v1UpdateFile(w http.ResponseWriter, r *http.Request) {
 	r2 := r.Clone(r.Context())
 	r2.Body = io.NopCloser(bytes.NewReader(body))
 	a.assign(w, r2)
+}
+
+// v1DeleteFile removes any file, including ones synced from Drive. The Drive copy is trashed.
+func (a *App) v1DeleteFile(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !idRe.MatchString(id) {
+		jerr(w, 400, "bad id")
+		return
+	}
+	n, err := a.db.getNode(id)
+	if err != nil || n.IsFolder {
+		jerr(w, 404, "file not found")
+		return
+	}
+	a.removeFile(w, r, id)
 }

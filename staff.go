@@ -390,6 +390,13 @@ func (a *App) deleteUpload(w http.ResponseWriter, r *http.Request) {
 		jerr(w, 400, "not an uploaded file")
 		return
 	}
+	a.removeFile(w, r, id)
+}
+
+// removeFile trashes the Drive copy (if any) and forgets the file. Nothing is removed from the
+// portal unless Drive accepted the change.
+func (a *App) removeFile(w http.ResponseWriter, r *http.Request, id string) {
+	local := strings.HasPrefix(id, uploadPrefix)
 	if !local { // the copy in Google Drive goes to the Drive trash (recoverable for 30 days)
 		c := a.driveClient()
 		if c == nil {
@@ -399,10 +406,12 @@ func (a *App) deleteUpload(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
 		if err := drivePatch(ctx, c, id, map[string]any{"trashed": true}); err != nil {
-			jerr(w, 502, err.Error())
+			log.Printf("delete %s: %v", id, err)
+			jerr(w, 502, "Google Drive did not delete the file (the connected account needs edit access to it): "+err.Error())
 			return
 		}
 	}
+	log.Printf("deleted file %s", id)
 	a.db.Exec(`DELETE FROM nodes WHERE id=?`, id)
 	a.db.Exec(`DELETE FROM progress WHERE file_id=?`, id)
 	a.db.Exec(`DELETE FROM overrides WHERE file_id=?`, id)

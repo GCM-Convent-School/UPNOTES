@@ -290,6 +290,7 @@ func (a *App) registerV1(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/filters", a.v1(a.v1Filters, scopeRead))
 	mux.HandleFunc("GET /api/v1/files", a.v1(a.v1Files, scopeRead))
 	mux.HandleFunc("GET /api/v1/files/{id}", a.v1(a.v1File, scopeRead))
+	mux.HandleFunc("GET /api/v1/export", a.v1(a.v1Export, scopeRead))
 	mux.HandleFunc("POST /api/v1/files/{id}/view", a.v1(a.v1CountView, scopeRead))
 	mux.HandleFunc("GET /api/v1/trending", a.v1(a.v1Trending, scopeRead))
 	mux.HandleFunc("GET /api/v1/recent", a.v1(a.v1Recent, scopeRead))

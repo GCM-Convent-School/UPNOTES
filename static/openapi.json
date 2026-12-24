@@ -2,7 +2,7 @@
  "openapi": "3.0.3",
  "info": {
   "title": "GCM Study Portal API",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "REST API for the school's study material library and notice board. Every /api/v1 request (except health) needs an API token, generated in the admin panel. Read tokens can browse and search; read & write tokens can also upload, edit and delete. PDF links returned by the API are public and can be opened directly."
  },
  "servers": [
@@ -783,7 +783,7 @@
     }
    },
    "delete": {
-    "summary": "Delete an uploaded file",
+    "summary": "Delete a file (also from Google Drive)",
     "x-scope": "write",
     "parameters": [
      {
@@ -795,13 +795,13 @@
       }
      }
     ],
-    "description": "Only files uploaded through the portal or API. A Drive copy goes to the Drive trash. Files synced from Drive must be removed in Drive.",
+    "description": "Works for any file, including ones synced from Drive. The Drive copy is moved to the Drive trash (recoverable for 30 days). If Drive refuses, nothing is removed. The connected Google account needs edit access to the file.",
     "responses": {
      "204": {
       "description": "Deleted"
      },
      "400": {
-      "description": "Not an uploaded file"
+      "description": "Bad id, or Google Drive is not connected"
      },
      "401": {
       "description": "Missing, invalid or expired token"
@@ -811,6 +811,142 @@
      },
      "403": {
       "description": "Token is read-only"
+     },
+     "404": {
+      "description": "No such file (folders cannot be deleted)"
+     },
+     "502": {
+      "description": "Google Drive refused or could not be reached"
+     }
+    }
+   }
+  },
+  "/api/v1/export": {
+   "get": {
+    "summary": "Export the whole library as JSON",
+    "description": "Every file with its details in one response, no paging. Takes the same filters as /api/v1/files and combines them, e.g. ?year=2025&subject=Science. meta.counts totals the returned files by class, subject, type, year, difficulty and author.",
+    "parameters": [
+     {
+      "name": "q",
+      "in": "query",
+      "description": "Search words (matches file name, folder path and author)",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "type",
+      "in": "query",
+      "description": "Filter by material type",
+      "schema": {
+       "type": "string",
+       "description": "Type id from /api/v1/material-types: notes, papers, revision, worksheets, qbank, or a custom \"c-...\" id."
+      }
+     },
+     {
+      "name": "folder",
+      "in": "query",
+      "description": "Only files directly inside this folder id",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "description": "Sort order (default name)",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "name",
+        "new",
+        "popular"
+       ]
+      }
+     },
+     {
+      "name": "class",
+      "in": "query",
+      "description": "Class name exactly as returned by /api/v1/filters, e.g. 'Class 10'",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "subject",
+      "in": "query",
+      "description": "Subject name from /api/v1/filters, e.g. 'Science'",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "date",
+      "in": "query",
+      "description": "Only files modified within this period",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "week",
+        "month",
+        "3months",
+        "year"
+       ]
+      }
+     },
+     {
+      "name": "year",
+      "in": "query",
+      "description": "Exam year, e.g. 2025",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "difficulty",
+      "in": "query",
+      "description": "Difficulty level",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "easy",
+        "medium",
+        "hard"
+       ]
+      }
+     },
+     {
+      "name": "author",
+      "in": "query",
+      "description": "Exact author name from /api/v1/filters",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "download",
+      "in": "query",
+      "description": "Set to 1 to receive it as a file (library.json)",
+      "schema": {
+       "type": "integer",
+       "enum": [
+        1
+       ]
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{data: [every matching file], meta: {total, generated_at, filters, counts}}"
+     },
+     "400": {
+      "description": "Unknown or malformed filter"
+     },
+     "401": {
+      "description": "Missing, invalid or expired token"
+     },
+     "429": {
+      "description": "Rate limited"
      }
     }
    }

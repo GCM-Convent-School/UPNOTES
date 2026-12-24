@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -201,4 +202,89 @@ func TestNormalisers(t *testing.T) {
 			t.Errorf("normSubject(%q)=%q want %q", in, got, want)
 		}
 	}
+}
+
+func TestAPIDeleteAndExport(t *testing.T) {
+	md := &mockDrive{files: map[string]map[string]any{"synced1": {"name": "Paper 2025.pdf"}}}
+	srv := httptest.NewServer(md.handler())
+	defer srv.Close()
+	driveAPI = srv.URL + "/drive/v3/files"
+
+	dir := t.TempDir()
+	db, err := openDB(filepath.Join(dir, "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	sub, _ := fs.Sub(staticFS, "static")
+	a := &App{cfg: Config{AdminToken: "tok", UploadDir: dir, RateLimit: 1000, APIKeys: []string{"readkey"}}, db: db, static: sub,
+		syncer: &Syncer{db: db}, limits: newLimiter(1000), authLimits: newLimiter(100)}
+	a.g.client = srv.Client()
+	if err := db.applySync([]Node{
+		{ID: "synced1", ParentID: "root", Name: "Paper 2025.pdf", Material: "papers", Class: "Class 10", Subject: "Science"},
+		{ID: "synced2", ParentID: "root", Name: "Gone.pdf", Material: "notes", Class: "Class 9", Subject: "Mathematics"},
+		{ID: "folder1", ParentID: "root", Name: "Class 10", IsFolder: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h := a.routes()
+	do := func(method, path, key string) (int, map[string]any) {
+		r := httptest.NewRequest(method, path, nil)
+		r.Header.Set("X-API-Key", key)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		var m map[string]any
+		json.Unmarshal(w.Body.Bytes(), &m)
+		return w.Code, m
+	}
+	count := func(path string, want int) {
+		t.Helper()
+		c, m := do("GET", path, "readkey")
+		if c != 200 || len(m["data"].([]any)) != want {
+			t.Fatalf("%s: %d %v", path, c, m)
+		}
+	}
+	count("/api/v1/export", 2)
+	count("/api/v1/export?year=2025&subject=Science&class=Class+10&type=papers", 1)
+	count("/api/v1/export?year=2024", 0)
+	for _, bad := range []string{"year=20x5", "type=nope", "difficulty=x", "date=x"} {
+		if c, _ := do("GET", "/api/v1/export?"+bad, "readkey"); c != 400 {
+			t.Fatalf("%s accepted: %d", bad, c)
+		}
+	}
+
+	// delete: read token refused, then a write token
+	if c, _ := do("DELETE", "/api/v1/files/synced1", "readkey"); c != 403 {
+		t.Fatalf("read token deleted: %d", c)
+	}
+	const write = "upn_writetoken"
+	if _, err := db.Exec(`INSERT INTO api_tokens(name,token_hash,prefix,scope,created,created_by,expires) VALUES('w',?,'upn_wr',?,?,0,'')`,
+		tokenHash(write), scopeWrite, now()); err != nil {
+		t.Fatal(err)
+	}
+	// Drive refuses (file unknown to it): the file stays listed
+	if c, m := do("DELETE", "/api/v1/files/synced2", write); c != 502 {
+		t.Fatalf("want 502: %d %v", c, m)
+	}
+	if _, err := db.getNode("synced2"); err != nil {
+		t.Fatal("removed although Drive refused")
+	}
+	// a folder is never deleted
+	if c, _ := do("DELETE", "/api/v1/files/folder1", write); c != 404 {
+		t.Fatalf("folder delete: %d", c)
+	}
+	// a file synced from Drive goes to the Drive trash
+	if c, m := do("DELETE", "/api/v1/files/synced1", write); c != 204 {
+		t.Fatalf("delete: %d %v", c, m)
+	}
+	if md.files["synced1"]["trashed"] != true {
+		t.Fatal("not trashed in Drive")
+	}
+	count("/api/v1/export", 1)
+	// without a connected Drive nothing is removed
+	a.g.client = nil
+	if c, _ := do("DELETE", "/api/v1/files/synced2", write); c != 400 {
+		t.Fatalf("want 400: %d", c)
+	}
+	count("/api/v1/export", 1)
 }
