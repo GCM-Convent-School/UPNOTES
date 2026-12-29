@@ -85,6 +85,19 @@ A versioned REST API lives at `/api/v1` (read or read & write tokens generated i
 | `RATE_LIMIT_PER_MINUTE` | `120` | Per key / IP |
 | `TRUST_PROXY` | `0` | `1` behind a reverse proxy |
 
+## Two-way sync with Google Drive
+With a Drive account connected **with edit access** (the Gmail connection below), the portal and Drive stay in step:
+
+| Done in… | Result |
+|---|---|
+| Drive: add, rename, move or delete a file | The portal follows at the next sync. Moving a file to another folder sets its class, subject and type from the new folder. |
+| Portal: upload | Saved to `Class / Subject / Type [/ Chapter]` in Drive. |
+| Portal: change class, subject or type | The Drive file moves to the matching folder. |
+| Portal: rename or delete | Renamed in Drive, or moved to the Drive trash. |
+| Portal uploads made before edit access | Copied into Drive by the next sync. Old links keep working; the copy on the server stays as a backup. |
+
+With a read-only connection (service account as *Viewer*) changes only flow from Drive to the portal.
+
 ## Notes
 - Renamed/moved/deleted Drive files update on the next sync; view and download counts are kept. Deleted files disappear from the portal.
 - Moving a file to a different Drive folder keeps its counts (counts follow the Drive file ID).
@@ -102,7 +115,7 @@ A versioned REST API lives at `/api/v1` (read or read & write tokens generated i
 ## Admin login, notices and note uploads
 
 - Open `/admin`. Sign in with an **admin account** (username *or* mobile number + password), or with the main **admin token** from `.env`.
-- Admin accounts can **write notices**, **upload notes** (PDF, up to 25 MB each, several at once; choose class, subject and type), manage students and trigger a Drive sync. Uploaded notes show up for students immediately and are never removed by the Google Drive sync. Files are stored in `data/uploads` (change with `UPLOAD_DIR`).
+- Admin accounts can **write notices**, **upload notes** (PDF, up to 25 MB each, several at once; choose class, subject and type), manage students and trigger a Drive sync. Uploaded notes show up for students immediately and are never removed by the Google Drive sync (with edit access they are copied into Drive). Files are stored in `data/uploads` (change with `UPLOAD_DIR`).
 - Only the main admin token can add or remove admin (teacher) accounts (*Teachers* section). You can also create the first admin account from `.env`:
   `ADMIN_USERNAME`, `ADMIN_PASSWORD`, optional `ADMIN_PHONE` and `ADMIN_NAME` (created once, at startup, if the username does not exist).
 - Student accounts can never sign in as admin; admin rights are only set by the token holder or by `.env`.

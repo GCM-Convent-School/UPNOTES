@@ -62,6 +62,9 @@ func (m *mockDrive) handler() http.Handler {
 		}
 		var in map[string]any
 		json.NewDecoder(r.Body).Decode(&in)
+		if to := r.URL.Query().Get("addParents"); to != "" {
+			f["parent"] = to
+		}
 		if n, ok := in["name"].(string); ok {
 			f["name"] = n
 		}
@@ -173,7 +176,7 @@ func TestDriveUploadRenameDelete(t *testing.T) {
 		t.Fatalf("portal name not updated: %s", n.Name)
 	}
 	// a sync must keep the admin's class/subject/type/name
-	db.applySync([]Node{{ID: id, ParentID: "x", Name: "Chapter 5 Past Paper.pdf", Material: "notes", Class: "Wrong", Subject: "Wrong"}})
+	db.applySync([]Node{{ID: id, ParentID: md.files[id]["parent"].(string), Name: "Chapter 5 Past Paper.pdf", Material: "notes", Class: "Wrong", Subject: "Wrong"}})
 	if n, _ := db.getNode(id); n.Class != "Class 10" || n.Material != "papers" {
 		t.Fatalf("sync overwrote the assignment: %+v", n)
 	}

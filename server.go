@@ -258,10 +258,22 @@ func (a *App) filesByIDs(w http.ResponseWriter, r *http.Request) {
 			ids = append(ids, id)
 		}
 	}
+	// saved lists may still hold the ID a file had before it was copied to Drive
+	asked := map[string]string{}
+	for i, id := range ids {
+		if to := a.db.resolveID(id); to != id {
+			asked[to], ids[i] = id, to
+		}
+	}
 	items, err := a.db.byIDs(ids)
 	if err != nil {
 		jerr(w, 500, "database error")
 		return
+	}
+	for i := range items {
+		if old, ok := asked[items[i].ID]; ok {
+			items[i].ID = old
+		}
 	}
 	writeJSON(w, 200, map[string]any{"items": items})
 }
@@ -282,7 +294,7 @@ func (a *App) fileInfo(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) countView(w http.ResponseWriter, r *http.Request) {
 	if id := r.PathValue("id"); idRe.MatchString(id) {
-		a.db.bump(id, "views")
+		a.db.bump(a.db.resolveID(id), "views")
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -299,8 +311,8 @@ func (a *App) serveFile(w http.ResponseWriter, r *http.Request, download bool) {
 		return
 	}
 	var path string
-	if strings.HasPrefix(id, uploadPrefix) {
-		path = a.uploadPath(id)
+	if strings.HasPrefix(n.ID, uploadPrefix) {
+		path = a.uploadPath(n.ID)
 	} else {
 		path, err = a.cache.Path(r.Context(), n)
 	}

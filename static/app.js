@@ -390,31 +390,6 @@ function greeting() {
   const hr = new Date().getHours();
   return hr < 12 ? 'Good morning 👋' : hr < 17 ? 'Good afternoon 👋' : 'Good evening 👋';
 }
-function progressCard(total) {
-  if (!ME) {
-    return h('div', { class: 'pcard guest' },
-      h('div', null, h('h3', null, 'Track your study progress'),
-        h('p', { class: 'gp' }, 'Create a free account to save where you stop reading, see how much you have finished and continue on any device.'),
-        h('div', { class: 'gbtns' },
-          h('button', { class: 'btn pri', onclick: () => authDialog('register') }, 'Create account'),
-          h('button', { class: 'btn ghost', onclick: () => authDialog('login') }, 'Sign in'))));
-  }
-  const all = Object.entries(PROG);
-  const done = doneCount();
-  const p = total ? Math.round(done / total * 100) : 0;
-  const cont = all.filter(([, e]) => !e.d && e.p > 0).sort((a, b) => b[1].t - a[1].t).slice(0, 3);
-  return h('div', { class: 'pcard' },
-    h('div', null, h('h3', null, 'Your study progress'),
-      h('div', { class: 'big' }, String(done), h('small', null, ` / ${total} documents read`)),
-      progBar(p, { cls: 'dark', label: ['Completed', p + '%'] })),
-    h('div', null, h('h3', null, 'Continue reading'),
-      h('div', { class: 'cont' }, cont.length ? cont.map(([id, e]) =>
-        h('a', { href: '#/read/' + encodeURIComponent(id), onclick: () => { openedInApp = true; } },
-          h('div', { class: 't' }, e.name || 'Document'),
-          progBar(pctOf(e), { cls: 'dark', label: [`Page ${e.p} of ${e.n}`, pctOf(e) + '%'] })))
-        : h('div', { class: 'none' }, 'Open any document and your place is saved automatically.'))));
-}
-
 /* ---------- notice board ---------- */
 const fetchNotices = () => get('/api/notices').then(d => d.items || []).catch(() => []);
 function noticeCard(n) {
@@ -432,79 +407,167 @@ async function pageNotices(rid) {
 }
 function setNoticeCount(n) { document.querySelectorAll('[data-count="notices"]').forEach(e => { e.textContent = n || ''; }); }
 
-/* ---------- homepage: class -> subject -> read ---------- */
-const myClass = () => localStorage.getItem('gcm_class') || '';
+/* ---------- homepage: a one-screen finder (class -> subject -> the exact paper) ---------- */
+const store = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+const recentDocs = () => { try { const v = JSON.parse(localStorage.getItem('gcm_recent') || '[]'); return Array.isArray(v) ? v.filter(x => x && x.id) : []; } catch { return []; } };
+// Remembered on this device so anyone, signed in or not, can resume and see what is already done.
+function rememberDoc(id, title) { store('gcm_recent', JSON.stringify([{ id, title }, ...recentDocs().filter(x => x.id !== id)].slice(0, 400))); }
+const openedIds = () => new Set([...recentDocs().map(x => x.id), ...Object.keys(PROG)]);
 const shortClass = c => c.replace(/^(class|grade)\s+/i, '');
 const byNumber = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
-const step = (num, title, ...kids) => h('section', { class: 'step reveal' },
-  h('div', { class: 'step-head' }, h('span', { class: 'step-no', 'aria-hidden': 'true' }, num), h('h2', null, title)), ...kids);
 
-function classPicker(classes, total) {
-  const subjects = h('div', { class: 'subjects' });
-  let pick = classes.some(c => c.name === myClass()) ? myClass() : '';
-  const tiles = classes.map(c => h('button', { class: 'ctile', type: 'button', 'aria-pressed': 'false', 'data-class': c.name, 'aria-label': `${c.name}, ${c.count} documents`,
-    onclick: () => select(c.name, true) },
-    h('b', null, shortClass(c.name)), h('small', null, `${c.count} ${c.count === 1 ? 'file' : 'files'}`)));
-  async function select(name, byUser) {
-    pick = name;
-    localStorage.setItem('gcm_class', name);
-    tiles.forEach(t => t.setAttribute('aria-pressed', String(t.dataset.class === name)));
-    subjects.replaceChildren(h('p', { class: 'hint' }, 'Loading subjects…'));
-    try {
-      const d = await api('/api/explore?' + new URLSearchParams({ limit: 1, class: name }));
-      if (pick !== name) return; // a newer choice won
-      const list = d.facets.subjects.filter(x => x.count > 0).sort(byNumber);
-      subjects.replaceChildren(
-        ...list.map((x, i) => h('a', { class: 'stile', style: `--i:${i}`, href: filterHash({ class: name, subject: x.name, sort: 'new' }) },
-          h('b', null, x.name), h('small', null, `${x.count} ${x.count === 1 ? 'file' : 'files'}`), h('i', { 'aria-hidden': 'true' }, '→'))),
-        h('a', { class: 'stile all', style: `--i:${list.length}`, href: filterHash({ class: name, sort: 'new' }) },
-          h('b', null, `Everything in ${name}`), h('small', null, `${d.total} ${d.total === 1 ? 'file' : 'files'}`), h('i', { 'aria-hidden': 'true' }, '→')));
-      if (byUser) { announce(`${list.length} subjects for ${name}`); subjects.closest('.step').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
-    } catch {
-      if (pick === name) subjects.replaceChildren(h('p', { class: 'hint' }, 'Could not load subjects. ', h('button', { class: 'btn', type: 'button', onclick: () => select(name) }, 'Try again')));
-    }
+// "… 2025 Main Examination Question Paper (Set 55-1-1) (2).pdf" -> year, sitting, set code
+function paperInfo(n) {
+  const m = n.name.match(/(20\d\d)\s+(.+?)\s+Examination.*?\(Set\s+([^)]+)\)\s*(\(\d+\))?/i);
+  return m ? { year: Number(n.year) || Number(m[1]), sitting: m[2].replace(/^Main$/i, 'Main exam'), set: m[3] + (m[4] ? ' ' + m[4] : '') } : null;
+}
+async function subjectFiles(cls, subject) {
+  const files = [];
+  for (let offset = 0; offset < 600; offset += 60) {
+    const d = await api('/api/explore?' + new URLSearchParams({ class: cls, subject, sort: 'name', limit: 60, offset }));
+    files.push(...d.items);
+    if (!d.items.length || files.length >= d.total) break;
   }
-  const out = [
-    step('01', 'Which class are you in?', h('div', { class: 'ctiles', role: 'group', 'aria-label': 'Choose your class' }, tiles)),
-    step('02', 'Pick a subject', subjects),
-  ];
-  if (pick) select(pick); else subjects.replaceChildren(h('p', { class: 'hint' }, 'Choose your class above and your subjects appear here. We remember it for next time.'));
-  return out;
+  return files;
 }
 
-function homeView(d, home, notices) {
-  const search = h('form', { class: 'hsearch', role: 'search', onsubmit: e => {
-    e.preventDefault();
-    const q = e.target.elements.hq.value.trim();
-    if (q) location.hash = filterHash({ q, sort: 'new' });
-  } },
-    h('input', { name: 'hq', type: 'search', placeholder: 'Chapter or topic…', 'aria-label': 'Search notes', enterkeyhint: 'search', autocomplete: 'off' }),
-    h('button', { type: 'submit' }, 'Search'));
-  const latest = notices[0];
-  const hero = h('header', { class: 'hero' },
-    h('p', { class: 'eyebrow' }, `${greeting()} · GCM Convent School study portal`),
-    h('h1', null, 'Learning together, ', h('span', null, 'working together.')),
-    h('p', { class: 'lead' }, `${home.files} notes, papers and worksheets from your teachers. Free to read, no sign-in needed.`),
-    search,
-    latest ? h('a', { class: 'latest', href: '#/notices' }, h('em', null, 'Latest'), h('span', null, latest.title), h('i', { 'aria-hidden': 'true' }, '→')) : null);
+// long paper titles -> "Physics 2026 · Set 55-1-1"
+const shortTitle = t => { if (chapterNo(t)) return `Chapter ${chapterNo(t)} · ${chapterTitle(t)}`; const m = t.match(/^Class\s*\d+\s+(.+?)\s+(20\d\d)\s.*\(Set\s+([^)]+)\)/i); return m ? `${m[1]} ${m[2]} · Set ${m[3]}` : t; };
+function resumeStrip() {
+  const last = recentDocs()[0];
+  const cont = Object.entries(PROG).filter(([, e]) => !e.d && e.p > 1).sort((a, b) => b[1].t - a[1].t)[0];
+  const doc = cont ? { id: cont[0], title: cont[1].name || 'Document', note: `page ${cont[1].p} of ${cont[1].n}` } : last ? { ...last, note: 'last opened' } : null;
+  if (!doc) return null;
+  return h('div', { class: 'resume' },
+    readLink(doc, { class: 'resume-go' }, h('em', null, 'Continue'), h('span', null, shortTitle(doc.title)), h('small', null, doc.note), h('i', { 'aria-hidden': 'true' }, '→')),
+    ME ? null : h('button', { class: 'resume-save', type: 'button', onclick: () => authDialog('register') }, 'Keep my place on any device'));
+}
+
+// The student journey, one decision per screen: class → subject → material. Each screen has its own
+// address, so the phone's back button works, and '#/' goes straight back to where the student was.
+const courseHash = (...p) => '#/c' + p.map(x => '/' + encodeURIComponent(x)).join('');
+const coursePath = () => location.hash.split('/').slice(2).map(x => { try { return decodeURIComponent(x); } catch { return x; } });
+const chapterNo = name => Number(name.match(/(?:^|[\s(-])Ch(?:apter)?[\s.-]*(\d+)/i)?.[1]) || 0;
+const chapterTitle = name => name.replace(/^.*?(?:^|[\s(-])Ch(?:apter)?[\s.-]*\d+[\s.:-]*/i, '') || name;
+
+// kept for a minute, so coming back from a document redraws at once on a slow phone connection
+const recent = new Map();
+function cached(key, load) {
+  const hit = recent.get(key);
+  if (hit && Date.now() - hit.at < 60000) return hit.value;
+  const value = load().catch(e => { recent.delete(key); throw e; });
+  recent.set(key, { at: Date.now(), value });
+  return value;
+}
+function classStep(classes) {
+  return h('section', { class: 'step' }, h('h1', null, 'Which class are you in?'),
+    h('div', { class: 'klasses' }, classes.map(c => h('a', { class: 'klass', href: courseHash(c.name), 'aria-label': `${c.name}, ${c.count} documents` },
+      h('b', null, shortClass(c.name)), h('small', null, `${c.count} documents`)))),
+    h('p', { class: 'hint' }, 'We remember it on this phone, so you only pick once.'));
+}
+
+function subjectStep(cls, subs) {
+  return h('section', { class: 'step' },
+    h('nav', { class: 'trail', 'aria-label': 'Your choice' }, h('a', { href: courseHash() }, cls, h('small', null, 'change'))),
+    h('h1', null, 'Which subject?'),
+    h('div', { class: 'subjects' }, subs.map((x, i) => h('a', { href: courseHash(cls, x.name), style: `--i:${i}` },
+      h('span', null, x.name), h('small', null, x.count), h('i', { 'aria-hidden': 'true' }, '→')))));
+}
+
+function subjectStepFiles(cls, subject, files) {
+  const opened = openedIds();
+  const key = cls + ':' + subject;
+  const byType = {};
+  for (const n of files) (byType[n.material] ||= []).push(n);
+  const all = Object.keys(LABELS);
+  const have = [...all.filter(t => byType[t]), ...Object.keys(byType).filter(t => !LABELS[t])];
+  const missing = all.filter(t => !byType[t]).map(t => LABELS[t]);
+  const label = t => LABELS[t] || 'Other';
+  const body = h('div', { class: 'material' }), dock = h('div', { class: 'dock' });
+  const tabs = h('div', { class: 'mtabs', role: 'group', 'aria-label': 'Type of material' }, have.map(t =>
+    h('button', { type: 'button', 'data-type': t, onclick: () => { store('gcm_type:' + key, t); paint(t); } }, label(t), h('small', null, byType[t].length))));
+  const mark = n => opened.has(n.id) ? ' seen' : '';
+  const action = (n, over, text) => readLink(n, { class: 'go' }, h('span', null, h('small', null, over), h('b', null, text)), h('i', { 'aria-hidden': 'true' }, '→'));
+  const row = (n, badge, title) => readLink(n, { class: 'mrow' + mark(n) },
+    h('em', { 'aria-hidden': 'true' }, badge), h('span', null, title), h('i', { 'aria-hidden': 'true' }, opened.has(n.id) ? '✓' : '→'));
+
+  // any type but past papers: chapter order
+  function chapterList(list) {
+    const sorted = [...list].sort((a, b) => (chapterNo(niceName(a)) || 999) - (chapterNo(niceName(b)) || 999) || byNumber(a, b));
+    const rows = sorted.map(n => { const name = niceName(n), ch = chapterNo(name); return row(n, ch || '•', ch ? chapterTitle(name) : name); });
+    const next = sorted.find(n => !opened.has(n.id));
+    return [h('div', { class: 'mrows' }, rows), next ? action(next, sorted.some(n => opened.has(n.id)) ? 'Carry on with' : 'Start with',
+      chapterNo(niceName(next)) ? `Chapter ${chapterNo(niceName(next))} · ${chapterTitle(niceName(next))}` : niceName(next)) : null];
+  }
+
+  // past papers: one year at a time, so a phone never shows thirty buttons at once
+  function paperList(list) {
+    const groups = {}, loose = [], papers = [];
+    for (const n of list) {
+      const p = paperInfo(n);
+      if (p) { ((groups[p.year] ||= {})[p.sitting] ||= []).push({ ...p, n }); } else loose.push(n);
+    }
+    const years = Object.keys(groups).sort((a, b) => b - a);
+    const sittings = y => Object.keys(groups[y]).sort((a, b) => (b === 'Main exam') - (a === 'Main exam'));
+    years.forEach(y => sittings(y).forEach(k => papers.push(...groups[y][k])));
+    if (!papers.length) return chapterList(list);
+    const next = papers.find(p => !opened.has(p.n.id));
+    const done = papers.filter(p => opened.has(p.n.id)).length;
+    let year = sessionStorage.getItem('gcm_year:' + key);
+    if (!groups[year]) year = String(next?.year || years[0]);
+    const sheet = h('div', null);
+    const pills = h('div', { class: 'years', role: 'group', 'aria-label': 'Exam year' }, years.map(y =>
+      h('button', { type: 'button', 'data-year': y, onclick: () => show(y) }, y)));
+    function show(y) {
+      try { sessionStorage.setItem('gcm_year:' + key, y); } catch {}
+      pills.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.year === y)));
+      sheet.replaceChildren(...sittings(y).map(k => h('div', { class: 'sitting' }, h('h2', null, k),
+        h('div', { class: 'sets' }, groups[y][k].map(p => readLink(p.n, { class: 'set' + mark(p.n),
+          'aria-label': `${p.year} ${p.sitting}, set ${p.set}${opened.has(p.n.id) ? ', already opened' : ''}` }, h('small', null, 'Set'), p.set))))));
+    }
+    show(year);
+    return [h('p', { class: 'tally' }, done ? `You have opened ${done} of ${papers.length} papers` : `${papers.length} papers · pick a year, then a set`),
+      pills, sheet, loose.length ? h('div', { class: 'mrows' }, loose.sort(byNumber).map(n => row(n, '•', niceName(n)))) : null,
+      next ? action(next.n, done ? 'Your next paper' : 'Start with the latest', `${next.year} · Set ${next.set}`) : null];
+  }
+
+  function paint(type) {
+    tabs.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.type === type)));
+    const parts = (type === 'papers' ? paperList : chapterList)(byType[type]);
+    const go = parts.pop(); // the last part is the main action: it sits at thumb reach
+    body.replaceChildren(...parts.filter(Boolean));
+    dock.replaceChildren(...(go ? [go] : []));
+  }
+  const saved = localStorage.getItem('gcm_type:' + key);
+  paint(byType[saved] ? saved : byType.papers ? 'papers' : have[0]);
+
+  return h('section', { class: 'step' },
+    h('nav', { class: 'trail', 'aria-label': 'Your choice' },
+      h('a', { href: courseHash() }, cls, h('small', null, 'change')),
+      h('a', { href: courseHash(cls) }, 'Subjects', h('small', null, 'change'))),
+    h('h1', null, subject), tabs, body,
+    missing.length ? h('p', { class: 'hint' }, `Not uploaded yet for ${subject}: ${missing.join(', ')}.`) : null,
+    dock);
+}
+
+async function homeView(d, notices) {
   const classes = [...d.facets.classes].filter(c => c.count > 0).sort(byNumber);
-  const recent = home.recent.length
-    ? h('section', { class: 'step reveal' }, h('div', { class: 'step-head' }, h('span', { class: 'step-no', 'aria-hidden': 'true' }, 'New'), h('h2', null, 'Fresh from your teachers')), items(home.recent, true))
-    : empty('📂', 'Nothing has been added yet. New uploads appear here after the next sync.');
-  return [
-    hero,
-    ME ? progressCard(home.files) : null, // returning students resume first
-    classes.length ? classPicker(classes, home.files) : null,
-    recent,
-    ME ? null : progressCard(home.files), // visitors meet the sign-up pitch last
+  const latest = notices[0];
+  const top = [
+    latest ? h('a', { class: 'ticker', href: '#/notices' }, h('em', null, 'Notice'), h('span', null, latest.title), h('i', { 'aria-hidden': 'true' }, '→')) : null,
+    resumeStrip(), // returning students are one tap from where they stopped
   ];
+  if (!classes.length) return [...top, empty('📂', 'Nothing has been added yet. New uploads appear here after the next sync.')];
+  const bare = !location.hash.startsWith('#/c');
+  let [cls, subject] = bare ? [localStorage.getItem('gcm_class')] : coursePath();
+  if (!classes.some(c => c.name === cls)) return [...top, classStep(classes)];
+  store('gcm_class', cls);
+  if (bare) subject = localStorage.getItem('gcm_subject:' + cls);
+  const subs = (await cached(cls, () => api('/api/explore?' + new URLSearchParams({ limit: 1, class: cls })))).facets.subjects.filter(x => x.count > 0).sort(byNumber);
+  if (!subs.some(x => x.name === subject)) return [...top, subjectStep(cls, subs)];
+  store('gcm_subject:' + cls, subject);
+  return [...top, subjectStepFiles(cls, subject, await cached(cls + '/' + subject, () => subjectFiles(cls, subject)))];
 }
-
-// Sections fade up as they scroll into view; content stays visible without motion support.
-const revealer = ('IntersectionObserver' in window && !matchMedia('(prefers-reduced-motion: reduce)').matches)
-  ? new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); revealer.unobserve(e.target); } }), { rootMargin: '0px 0px -60px 0px' })
-  : null;
-function revealAll() { app.querySelectorAll('.reveal').forEach(e => { if (revealer) { e.classList.add('wait'); revealer.observe(e); } }); }
 
 function exploreURL(f) {
   const params = new URLSearchParams({ limit: hasFilters(f) ? 24 : 1 });
@@ -531,10 +594,11 @@ async function pageLibrary(f, rid) {
   if (home) { libTotal = home.files; updateSideProg(); setNoticeCount(notices.length); }
   document.body.classList.toggle('is-home', dashboard);
   if (dashboard) {
-    app.replaceChildren(...homeView(d, home, notices).flat().filter(Boolean));
-    revealAll();
+    const view = await homeView(d, notices);
+    if (rid !== renderId) return;
+    app.replaceChildren(...view.filter(Boolean));
     if (!R) document.title = 'UPNOTES · GCM Convent School';
-    announce('Dashboard');
+    announce(app.querySelector('h1')?.textContent || 'Dashboard');
     return;
   }
   const out = [];
@@ -645,7 +709,7 @@ async function route(force) {
   await renderBase(hash);
 }
 const setNav = key => document.querySelectorAll('.menu a[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === key));
-const isLibrary = hash => hash === '#/' || hash === '#' || hash.startsWith('#/?');
+const isLibrary = hash => hash === '#/' || hash === '#' || hash.startsWith('#/?') || hash === '#/c' || hash.startsWith('#/c/');
 async function renderBase(hash) {
   const rid = ++renderId;
   const lib = isLibrary(hash);
@@ -653,7 +717,7 @@ async function renderBase(hash) {
   const f = lib ? readFilters(hash) : null;
   if (document.activeElement !== $('#q')) $('#q').value = lib ? f.q : '';
   // Re-rendering the library after a dropdown change keeps the page in place (no skeleton flash).
-  if (!(lib && app.querySelector('.blocks'))) {
+  if (!(lib && app.querySelector('.blocks, .step'))) {
     app.replaceChildren(h('div', { class: 'grid' }, [1, 2, 3, 4, 5, 6].map(() => h('div', { class: 'skeleton' }))));
   }
   try {
@@ -731,6 +795,7 @@ async function openReader(id) {
     if (R !== st) return;
     if (info.node.is_folder) { location.hash = '#/'; return; }
     title.textContent = niceName(info.node); document.title = niceName(info.node) + ' · UPNOTES';
+    rememberDoc(id, niceName(info.node));
     await viewer;
     if (R !== st) return;
     pdfjsLib.GlobalWorkerOptions.workerSrc = '/static/vendor/pdf.worker.min.js';
@@ -825,6 +890,10 @@ document.addEventListener('keydown', e => {
 let rzT; window.addEventListener('resize', () => { if (R && R.layout && R.pdf) { clearTimeout(rzT); rzT = setTimeout(() => R && R.layout && R.pdf && R.layout(), 250); } });
 
 /* ---------- boot ---------- */
+document.addEventListener('keydown', e => {
+  if (e.key !== '/' || R || e.ctrlKey || e.metaKey || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) return;
+  e.preventDefault(); $('#q').focus();
+});
 let qTimer;
 $('#q').addEventListener('input', () => {
   clearTimeout(qTimer);

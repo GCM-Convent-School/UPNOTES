@@ -134,7 +134,7 @@ func (d *DB) getNode(id string) (Node, error) {
 		d.QueryRow(`SELECT COUNT(*) FROM nodes WHERE parent_id='root'`).Scan(&c)
 		return Node{ID: "root", Name: "Home", IsFolder: true, Children: c}, nil
 	}
-	return scanNode(d.QueryRow(`SELECT `+nodeCols+` FROM nodes n WHERE n.id=?`, id))
+	return scanNode(d.QueryRow(`SELECT `+nodeCols+` FROM nodes n WHERE n.id=?`, d.resolveID(id)))
 }
 
 func (d *DB) breadcrumbs(id string) []Crumb {
@@ -312,6 +312,12 @@ func (d *DB) applySync(items []Node) error {
 	}
 	defer st.Close()
 	for _, n := range items {
+		// Someone moved this file to another folder in Drive: Drive now decides its class, subject
+		// and type, replacing what was chosen in the portal earlier.
+		if _, err := tx.Exec(`UPDATE overrides SET class_name=?,subject=?,material='' WHERE file_id=? AND
+ EXISTS(SELECT 1 FROM nodes WHERE id=? AND parent_id<>? AND parent_id<>'')`, n.Class, n.Subject, n.ID, n.ID, n.ParentID); err != nil {
+			return err
+		}
 		f := 0
 		if n.IsFolder {
 			f = 1

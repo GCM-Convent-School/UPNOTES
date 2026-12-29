@@ -509,6 +509,21 @@ func (a *App) assign(w http.ResponseWriter, r *http.Request) {
 	res := map[string]any{"name": newName, "renamed_in_drive": false}
 	if !local { // Drive files: remember the choices so every sync keeps them
 		keepName := ""
+		// re-assigned: move the file in Drive to match, so both places agree
+		newType := typ
+		if newType == "" {
+			newType = n.Material
+		}
+		res["moved_in_drive"] = false
+		if (cls != n.Class || sub != n.Subject || newType != n.Material) && a.driveReady() {
+			mctx, mcancel := context.WithTimeout(r.Context(), 30*time.Second)
+			defer mcancel()
+			if err := a.refile(mctx, n, cls, sub, newType); err != nil {
+				log.Printf("move %s in Drive: %v", id, err)
+			} else {
+				res["moved_in_drive"] = true
+			}
+		}
 		if newName != n.Name {
 			ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 			defer cancel()

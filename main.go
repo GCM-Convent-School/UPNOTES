@@ -63,6 +63,7 @@ func main() {
 		limits: newLimiter(cfg.RateLimit), authLimits: newLimiter(10)}
 
 	app.bootstrapAdmin()
+	syncer.push = app.pushLocalUploads
 
 	go func() {
 		syncer.Start("startup")

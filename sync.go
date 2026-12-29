@@ -22,6 +22,7 @@ type Syncer struct {
 	running sync.Mutex
 	state   sync.Mutex
 	active  bool
+	push    func(context.Context) // copies portal-only files into Drive before reading it
 }
 
 var errNoSource = errors.New("Google Drive is not configured (see README: set DRIVE_FOLDER_ID and add credentials.json)")
@@ -56,6 +57,9 @@ func (s *Syncer) run(trigger string) {
 	l := SyncLog{Started: now(), Trigger: trigger}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
+	if s.push != nil {
+		s.push(ctx)
+	}
 	files, folders, err := s.walk(ctx)
 	l.Finished = now()
 	if err != nil {
