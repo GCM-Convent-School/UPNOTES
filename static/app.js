@@ -412,6 +412,8 @@ const store = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 const recentDocs = () => { try { const v = JSON.parse(localStorage.getItem('gcm_recent') || '[]'); return Array.isArray(v) ? v.filter(x => x && x.id) : []; } catch { return []; } };
 // Remembered on this device so anyone, signed in or not, can resume and see what is already done.
 function rememberDoc(id, title) { store('gcm_recent', JSON.stringify([{ id, title }, ...recentDocs().filter(x => x.id !== id)].slice(0, 400))); }
+const marks = () => { try { return JSON.parse(localStorage.getItem('gcm_marks')) || {}; } catch { return {}; } };
+function setMark(id, value) { const m = marks(); if (value) m[id] = value; else delete m[id]; store('gcm_marks', JSON.stringify(m)); }
 const openedIds = () => new Set([...recentDocs().map(x => x.id), ...Object.keys(PROG)]);
 const shortClass = c => c.replace(/^(class|grade)\s+/i, '');
 const byNumber = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
@@ -475,7 +477,7 @@ function subjectStep(cls, subs) {
 }
 
 function subjectStepFiles(cls, subject, files) {
-  const opened = openedIds();
+  const opened = openedIds(), marked = marks();
   const key = cls + ':' + subject;
   const byType = {};
   for (const n of files) (byType[n.material] ||= []).push(n);
@@ -486,17 +488,18 @@ function subjectStepFiles(cls, subject, files) {
   const body = h('div', { class: 'material' }), dock = h('div', { class: 'dock' });
   const tabs = h('div', { class: 'mtabs', role: 'group', 'aria-label': 'Type of material' }, have.map(t =>
     h('button', { type: 'button', 'data-type': t, onclick: () => { store('gcm_type:' + key, t); paint(t); } }, label(t), h('small', null, byType[t].length))));
-  const mark = n => opened.has(n.id) ? ' seen' : '';
+  const mark = n => marked[n.id] ? ' ' + marked[n.id] : opened.has(n.id) ? ' seen' : '';
+  const size = n => n.size ? ' · ' + fmtSize(n.size) : ''; // students watch their mobile data
   const action = (n, over, text) => readLink(n, { class: 'go' }, h('span', null, h('small', null, over), h('b', null, text)), h('i', { 'aria-hidden': 'true' }, '→'));
   const row = (n, badge, title) => readLink(n, { class: 'mrow' + mark(n) },
-    h('em', { 'aria-hidden': 'true' }, badge), h('span', null, title), h('i', { 'aria-hidden': 'true' }, opened.has(n.id) ? '✓' : '→'));
+    h('em', { 'aria-hidden': 'true' }, badge), h('span', null, title), h('i', { 'aria-hidden': 'true' }, marked[n.id] === 'done' ? '✓' : marked[n.id] === 'redo' ? '↻' : '→'));
 
   // any type but past papers: chapter order
   function chapterList(list) {
     const sorted = [...list].sort((a, b) => (chapterNo(niceName(a)) || 999) - (chapterNo(niceName(b)) || 999) || byNumber(a, b));
     const rows = sorted.map(n => { const name = niceName(n), ch = chapterNo(name); return row(n, ch || '•', ch ? chapterTitle(name) : name); });
-    const next = sorted.find(n => !opened.has(n.id));
-    return [h('div', { class: 'mrows' }, rows), next ? action(next, sorted.some(n => opened.has(n.id)) ? 'Carry on with' : 'Start with',
+    const next = sorted.find(n => !marked[n.id]);
+    return [h('div', { class: 'mrows' }, rows), next ? action(next, (opened.has(next.id) ? 'Finish this one' : sorted.some(n => marked[n.id]) ? 'Next for you' : 'Start with') + size(next),
       chapterNo(niceName(next)) ? `Chapter ${chapterNo(niceName(next))} · ${chapterTitle(niceName(next))}` : niceName(next)) : null];
   }
 
@@ -511,8 +514,9 @@ function subjectStepFiles(cls, subject, files) {
     const sittings = y => Object.keys(groups[y]).sort((a, b) => (b === 'Main exam') - (a === 'Main exam'));
     years.forEach(y => sittings(y).forEach(k => papers.push(...groups[y][k])));
     if (!papers.length) return chapterList(list);
-    const next = papers.find(p => !opened.has(p.n.id));
-    const done = papers.filter(p => opened.has(p.n.id)).length;
+    const next = papers.find(p => !marked[p.n.id]);
+    const done = papers.filter(p => marked[p.n.id] === 'done').length;
+    const again = papers.filter(p => marked[p.n.id] === 'redo').length;
     let year = sessionStorage.getItem('gcm_year:' + key);
     if (!groups[year]) year = String(next?.year || years[0]);
     const sheet = h('div', null);
@@ -523,12 +527,12 @@ function subjectStepFiles(cls, subject, files) {
       pills.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.year === y)));
       sheet.replaceChildren(...sittings(y).map(k => h('div', { class: 'sitting' }, h('h2', null, k),
         h('div', { class: 'sets' }, groups[y][k].map(p => readLink(p.n, { class: 'set' + mark(p.n),
-          'aria-label': `${p.year} ${p.sitting}, set ${p.set}${opened.has(p.n.id) ? ', already opened' : ''}` }, h('small', null, 'Set'), p.set))))));
+          'aria-label': `${p.year} ${p.sitting}, set ${p.set}${marked[p.n.id] === 'done' ? ', done' : marked[p.n.id] === 'redo' ? ', to do again' : opened.has(p.n.id) ? ', opened' : ''}` }, h('small', null, 'Set'), p.set))))));
     }
     show(year);
-    return [h('p', { class: 'tally' }, done ? `You have opened ${done} of ${papers.length} papers` : `${papers.length} papers · pick a year, then a set`),
+    return [h('p', { class: 'tally' }, done || again ? `${done} of ${papers.length} done${again ? ` · ${again} to do again` : ''}` : `${papers.length} papers · pick a year, then a set`),
       pills, sheet, loose.length ? h('div', { class: 'mrows' }, loose.sort(byNumber).map(n => row(n, '•', niceName(n)))) : null,
-      next ? action(next.n, done ? 'Your next paper' : 'Start with the latest', `${next.year} · Set ${next.set}`) : null];
+      next ? action(next.n, (opened.has(next.n.id) ? 'Finish this one' : done ? 'Your next paper' : 'Start with the latest') + size(next.n), `${next.year} · Set ${next.set}`) : null];
   }
 
   function paint(type) {
@@ -556,11 +560,14 @@ function paintHelper(cls, subject, types) {
   const recent = recentDocs().slice(0, 3);
   const link = (href, text, extra) => h('a', { href }, h('span', null, text), extra ?? h('i', { 'aria-hidden': 'true' }, '→'));
   const group = (title, ...items) => items.filter(Boolean).length ? h('section', null, h('h2', null, title), ...items.filter(Boolean)) : null;
+  const names = Object.fromEntries(recentDocs().map(x => [x.id, x.title]));
+  const again = Object.entries(marks()).filter(([id, m]) => m === 'redo' && names[id]).slice(0, 5);
   const progress = $('#sideProg')?.cloneNode(true);
   if (progress) progress.removeAttribute('id');
   $('#helper').replaceChildren(...[
     h('div', { class: 'helper-top' }, h('b', null, 'Your helper'), h('button', { type: 'button', 'aria-label': 'Close menu', onclick: () => helper(false) }, '✕')),
     group('Continue', ...recent.map(x => readLink(x, null, h('span', null, shortTitle(x.title)), h('i', { 'aria-hidden': 'true' }, '→')))),
+    group('Do again', ...again.map(([id]) => readLink({ id }, null, h('span', null, shortTitle(names[id])), h('i', { 'aria-hidden': 'true' }, '↻')))),
     cls ? group('You are in', link(courseHash(), cls, h('small', null, 'change')), link(courseHash(cls), subject || 'Choose a subject', h('small', null, subject ? 'change' : '→'))) : null,
     group(cls ? `All of ${cls}, by type` : 'Browse by type', ...types.filter(t => t.count && LABELS[t.name]).map(t =>
       link(filterHash({ ...readFilters('#/'), class: cls || '', type: t.name }), LABELS[t.name], h('small', null, t.count)))),
@@ -573,7 +580,7 @@ function paintHelper(cls, subject, types) {
 }
 function helper(open) {
   $('#helper').classList.toggle('open', open); $('#scrim').hidden = !open;
-  $('#helpBtn').setAttribute('aria-expanded', String(open));
+  $('#burger').setAttribute('aria-expanded', String(open));
   if (open) $('#helper button')?.focus();
 }
 
@@ -772,6 +779,39 @@ function loadPdfJs() {
   }));
 }
 let R = null; // current reader state
+let clock; // ticks the paper timer
+function studyActions(box, id, node) {
+  const btn = (icon, text, onclick) => { const i = h('span', { 'aria-hidden': 'true' }, icon), t = h('b', null, text); const b = h('button', { type: 'button', onclick }, i, t); b.icon = i; b.text = t; return b; };
+  const done = btn('✓', 'Done', () => toggle('done', 'Marked done'));
+  const redo = btn('↻', 'Do again', () => toggle('redo', 'Added to your "do again" list'));
+  const paint = () => { const m = marks()[id]; done.setAttribute('aria-pressed', String(m === 'done')); redo.setAttribute('aria-pressed', String(m === 'redo')); };
+  function toggle(value, said) { const on = marks()[id] !== value; setMark(id, on ? value : ''); paint(); toast(on ? said : 'Mark removed'); }
+
+  // the start time is stored, so the timer survives closing the paper or the phone locking
+  const key = 'gcm_timer:' + id;
+  const timer = btn('⏱', 'Time me', () => {
+    const from = Number(localStorage.getItem(key));
+    if (from) { localStorage.removeItem(key); toast(`You took ${span(from)}`); } else store(key, Date.now());
+    tick();
+  });
+  const span = from => { const s = Math.floor((Date.now() - from) / 1000); return (s >= 3600 ? Math.floor(s / 3600) + ':' : '') + String(Math.floor(s / 60) % 60).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); };
+  function tick() {
+    const from = Number(localStorage.getItem(key));
+    timer.icon.textContent = from ? span(from) : '⏱'; timer.text.textContent = from ? 'Stop' : 'Time me';
+    timer.setAttribute('aria-pressed', String(!!from));
+  }
+  clearInterval(clock); clock = setInterval(tick, 1000);
+
+  const share = btn('↗', 'Share', async () => {
+    const url = location.origin + '/' + readHref({ id });
+    try {
+      if (navigator.share) await navigator.share({ title: niceName(node), url });
+      else { await navigator.clipboard.writeText(url); toast('Link copied'); }
+    } catch {} // the student closed the share sheet
+  });
+  paint(); tick();
+  box.replaceChildren(done, redo, ...(node.material === 'papers' ? [timer] : []), share);
+}
 function closeReader() {
   if (!R && reader.hidden) return;
   if (R) {
@@ -782,7 +822,7 @@ function closeReader() {
     R.pdf && R.pdf.destroy().catch(() => {});
   }
   if (R) { flushAll(); updateSideProg(); }
-  R = null; openedInApp = false; reader.hidden = true; reader.replaceChildren(); document.body.style.overflow = '';
+  clearInterval(clock); R = null; openedInApp = false; reader.hidden = true; reader.replaceChildren(); document.body.style.overflow = '';
 }
 function exitReader() {
   if (openedInApp && history.length > 1) { openedInApp = false; history.back(); }
@@ -814,7 +854,8 @@ async function openReader(id) {
     zoomLbl,
     h('button', { class: 'btn', type: 'button', onclick: () => zoomTo(st.zoom + 0.25), 'aria-label': 'Zoom in' }, '+'),
     star, dl);
-  reader.replaceChildren(bar, rp, scroll);
+  const acts = h('div', { class: 'ract', role: 'group', 'aria-label': 'Your study actions' });
+  reader.replaceChildren(bar, rp, scroll, acts);
   scroll.focus({ preventScroll: true });
 
   try {
@@ -823,8 +864,9 @@ async function openReader(id) {
     const info = await api('/api/files/' + eid);
     if (R !== st) return;
     if (info.node.is_folder) { location.hash = '#/'; return; }
-    title.textContent = niceName(info.node); document.title = niceName(info.node) + ' · UPNOTES';
+    title.textContent = shortTitle(niceName(info.node)); document.title = niceName(info.node) + ' · UPNOTES';
     rememberDoc(id, niceName(info.node));
+    studyActions(acts, id, info.node);
     await viewer;
     if (R !== st) return;
     pdfjsLib.GlobalWorkerOptions.workerSrc = '/static/vendor/pdf.worker.min.js';
@@ -946,11 +988,10 @@ $('#searchForm').addEventListener('submit', e => {
 });
 const side = $('#side'), scrim = $('#scrim'), burger = $('#burger');
 function menu(open) { side.classList.toggle('open', open); scrim.hidden = !open; burger.setAttribute('aria-expanded', String(open)); }
-burger.addEventListener('click', () => menu(!side.classList.contains('open')));
+burger.addEventListener('click', () => document.body.classList.contains('is-home') ? helper(!$('#helper').classList.contains('open')) : menu(!side.classList.contains('open')));
 scrim.addEventListener('click', () => menu(false));
 side.addEventListener('click', e => { if (e.target.closest('a')) menu(false); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') menu(false); });
-$('#helpBtn').addEventListener('click', () => helper(!$('#helper').classList.contains('open')));
 scrim.addEventListener('click', () => helper(false));
 $('#helper').addEventListener('click', e => { if (e.target.closest('a')) helper(false); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') helper(false); });
