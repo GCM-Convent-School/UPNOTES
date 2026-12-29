@@ -74,7 +74,7 @@ function toggleSaved(id) {
   toast(on ? 'Saved to your study list' : 'Removed from your study list');
   return on;
 }
-function updateSavedCount() { $('#savedCount').textContent = savedIds().length; }
+function updateSavedCount() { document.querySelectorAll('#savedCount, [data-saved]').forEach(e => { e.textContent = savedIds().length; }); }
 function starBtn(n, cls) {
   const b = h('button', { class: 'star ' + (cls || ''), type: 'button', 'data-star-id': n.id, 'data-star-name': n.name ? niceName(n) : '' }, '★');
   const sync = () => { const on = isSaved(n.id); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); b.title = starLabel(on); b.setAttribute('aria-label', starLabel(on, b.dataset.starName)); };
@@ -550,6 +550,33 @@ function subjectStepFiles(cls, subject, files) {
     dock);
 }
 
+// The helper: a menu that stays on the right of the journey (a thumb button on phones) and always
+// answers "where was I, where am I, and where else can I go?"
+function paintHelper(cls, subject, types) {
+  const recent = recentDocs().slice(0, 3);
+  const link = (href, text, extra) => h('a', { href }, h('span', null, text), extra ?? h('i', { 'aria-hidden': 'true' }, '→'));
+  const group = (title, ...items) => items.filter(Boolean).length ? h('section', null, h('h2', null, title), ...items.filter(Boolean)) : null;
+  const progress = $('#sideProg')?.cloneNode(true);
+  if (progress) progress.removeAttribute('id');
+  $('#helper').replaceChildren(...[
+    h('div', { class: 'helper-top' }, h('b', null, 'Your helper'), h('button', { type: 'button', 'aria-label': 'Close menu', onclick: () => helper(false) }, '✕')),
+    group('Continue', ...recent.map(x => readLink(x, null, h('span', null, shortTitle(x.title)), h('i', { 'aria-hidden': 'true' }, '→')))),
+    cls ? group('You are in', link(courseHash(), cls, h('small', null, 'change')), link(courseHash(cls), subject || 'Choose a subject', h('small', null, subject ? 'change' : '→'))) : null,
+    group(cls ? `All of ${cls}, by type` : 'Browse by type', ...types.filter(t => t.count && LABELS[t.name]).map(t =>
+      link(filterHash({ ...readFilters('#/'), class: cls || '', type: t.name }), LABELS[t.name], h('small', null, t.count)))),
+    group('Keep track',
+      link('#/saved', '★ Saved list', h('small', { 'data-saved': '' }, savedIds().length)),
+      link('#/notices', '📢 Notice board', h('small', { 'data-count': 'notices' }, $('#side [data-count="notices"]')?.textContent || ''))),
+    h('div', { class: 'helper-foot' }, progress,
+      h('a', { href: '/admin' }, 'Teacher / admin')),
+  ].filter(Boolean));
+}
+function helper(open) {
+  $('#helper').classList.toggle('open', open); $('#scrim').hidden = !open;
+  $('#helpBtn').setAttribute('aria-expanded', String(open));
+  if (open) $('#helper button')?.focus();
+}
+
 async function homeView(d, notices) {
   const classes = [...d.facets.classes].filter(c => c.count > 0).sort(byNumber);
   const latest = notices[0];
@@ -560,11 +587,13 @@ async function homeView(d, notices) {
   if (!classes.length) return [...top, empty('📂', 'Nothing has been added yet. New uploads appear here after the next sync.')];
   const bare = !location.hash.startsWith('#/c');
   let [cls, subject] = bare ? [localStorage.getItem('gcm_class')] : coursePath();
-  if (!classes.some(c => c.name === cls)) return [...top, classStep(classes)];
+  if (!classes.some(c => c.name === cls)) { paintHelper('', '', d.facets.types); return [...top, classStep(classes)]; }
   store('gcm_class', cls);
   if (bare) subject = localStorage.getItem('gcm_subject:' + cls);
-  const subs = (await cached(cls, () => api('/api/explore?' + new URLSearchParams({ limit: 1, class: cls })))).facets.subjects.filter(x => x.count > 0).sort(byNumber);
-  if (!subs.some(x => x.name === subject)) return [...top, subjectStep(cls, subs)];
+  const { facets } = await cached(cls, () => api('/api/explore?' + new URLSearchParams({ limit: 1, class: cls })));
+  const subs = facets.subjects.filter(x => x.count > 0).sort(byNumber);
+  if (!subs.some(x => x.name === subject)) { paintHelper(cls, '', facets.types); return [...top, subjectStep(cls, subs)]; }
+  paintHelper(cls, subject, facets.types);
   store('gcm_subject:' + cls, subject);
   return [...top, subjectStepFiles(cls, subject, await cached(cls + '/' + subject, () => subjectFiles(cls, subject)))];
 }
@@ -921,7 +950,11 @@ burger.addEventListener('click', () => menu(!side.classList.contains('open')));
 scrim.addEventListener('click', () => menu(false));
 side.addEventListener('click', e => { if (e.target.closest('a')) menu(false); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') menu(false); });
-window.addEventListener('hashchange', () => { menu(false); route(); });
+$('#helpBtn').addEventListener('click', () => helper(!$('#helper').classList.contains('open')));
+scrim.addEventListener('click', () => helper(false));
+$('#helper').addEventListener('click', e => { if (e.target.closest('a')) helper(false); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') helper(false); });
+window.addEventListener('hashchange', () => { menu(false); helper(false); route(); });
 // Ask for everything the first screen needs at once; drawing waits for sign-in and type names.
 prefetch('/api/home').then(d => {
   libTotal = d.files; counts = d.counts;
