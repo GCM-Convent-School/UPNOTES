@@ -543,3 +543,8 @@ body.is-home .helper.open{transform:none;visibility:visible;transition:transform
 .mrow.done em{background:var(--deep-navy);color:var(--accent)}
 .mrow.redo em{background:var(--accent);color:var(--deep-navy)}
 @media(max-width:720px){.rbar .zlbl,.rbar .pg{display:none}.rbar .title{font-size:14px}}
+.fresh{max-width:720px;margin:14px auto 0}
+.fresh h2{margin:0 0 6px;font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--accent)}
+.fresh a{display:flex;flex-direction:column;justify-content:center;min-height:52px;padding:8px 16px;border-radius:14px;background:var(--white-10);color:var(--white);margin-top:6px}
+.fresh a span{font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fresh a small{color:var(--white-70)}

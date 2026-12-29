@@ -461,6 +461,18 @@ function cached(key, load) {
   recent.set(key, { at: Date.now(), value });
   return value;
 }
+// what teachers added lately for this class and this student has not opened yet
+async function freshFor(cls, types) {
+  const lists = await Promise.all(types.filter(t => t.count && t.name !== 'papers').map(t =>
+    api('/api/explore?' + new URLSearchParams({ class: cls, type: t.name, sort: 'new', limit: 6 })).then(d => d.items)));
+  return lists.flat().sort((a, b) => String(b.modified).localeCompare(String(a.modified)));
+}
+function freshStrip(items) {
+  const opened = openedIds();
+  const list = items.filter(n => !opened.has(n.id) && Date.now() - Date.parse(n.modified) < 30 * 864e5).slice(0, 2);
+  return list.length ? h('section', { class: 'fresh', 'aria-label': 'New from your teachers' }, h('h2', null, 'New from your teachers'),
+    list.map(n => readLink(n, null, h('span', null, shortTitle(niceName(n))), h('small', null, [n.subject, LABELS[n.material]].filter(Boolean).join(' · '))))) : null;
+}
 function classStep(classes) {
   return h('section', { class: 'step' }, h('h1', null, 'Which class are you in?'),
     h('div', { class: 'klasses' }, classes.map(c => h('a', { class: 'klass', href: courseHash(c.name), 'aria-label': `${c.name}, ${c.count} documents` },
@@ -481,7 +493,7 @@ function subjectStepFiles(cls, subject, files) {
   const key = cls + ':' + subject;
   const byType = {};
   for (const n of files) (byType[n.material] ||= []).push(n);
-  const all = Object.keys(LABELS);
+  const all = Object.keys(LABELS).sort((a, b) => (a === 'papers') - (b === 'papers'));
   const have = [...all.filter(t => byType[t]), ...Object.keys(byType).filter(t => !LABELS[t])];
   const missing = all.filter(t => !byType[t]).map(t => LABELS[t]);
   const label = t => LABELS[t] || 'Other';
@@ -543,7 +555,7 @@ function subjectStepFiles(cls, subject, files) {
     dock.replaceChildren(...(go ? [go] : []));
   }
   const saved = localStorage.getItem('gcm_type:' + key);
-  paint(byType[saved] ? saved : byType.papers ? 'papers' : have[0]);
+  paint(byType[saved] ? saved : have[0]);
 
   return h('section', { class: 'step' },
     h('nav', { class: 'trail', 'aria-label': 'Your choice' },
@@ -599,10 +611,11 @@ async function homeView(d, notices) {
   if (bare) subject = localStorage.getItem('gcm_subject:' + cls);
   const { facets } = await cached(cls, () => api('/api/explore?' + new URLSearchParams({ limit: 1, class: cls })));
   const subs = facets.subjects.filter(x => x.count > 0).sort(byNumber);
-  if (!subs.some(x => x.name === subject)) { paintHelper(cls, '', facets.types); return [...top, subjectStep(cls, subs)]; }
+  const fresh = freshStrip(await cached(cls + '/fresh', () => freshFor(cls, facets.types)));
+  if (!subs.some(x => x.name === subject)) { paintHelper(cls, '', facets.types); return [...top, fresh, subjectStep(cls, subs)]; }
   paintHelper(cls, subject, facets.types);
   store('gcm_subject:' + cls, subject);
-  return [...top, subjectStepFiles(cls, subject, await cached(cls + '/' + subject, () => subjectFiles(cls, subject)))];
+  return [...top, fresh, subjectStepFiles(cls, subject, await cached(cls + '/' + subject, () => subjectFiles(cls, subject)))];
 }
 
 function exploreURL(f) {
