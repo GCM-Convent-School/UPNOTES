@@ -243,7 +243,7 @@ function fmtDate(s) {
   const d = new Date(s);
   return isNaN(d) ? '' : d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 }
-const niceName = n => n.name.replace(/\.pdf$/i, '');
+const niceName = n => n.name.replace(/\.pdf$/i, '').replace(/_+/g, ' ').trim();
 const icon = n => ICONS[n.material] || '📄';
 
 /* ---------- navigation ---------- */
@@ -432,6 +432,80 @@ async function pageNotices(rid) {
 }
 function setNoticeCount(n) { document.querySelectorAll('[data-count="notices"]').forEach(e => { e.textContent = n || ''; }); }
 
+/* ---------- homepage: class -> subject -> read ---------- */
+const myClass = () => localStorage.getItem('gcm_class') || '';
+const shortClass = c => c.replace(/^(class|grade)\s+/i, '');
+const byNumber = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
+const step = (num, title, ...kids) => h('section', { class: 'step reveal' },
+  h('div', { class: 'step-head' }, h('span', { class: 'step-no', 'aria-hidden': 'true' }, num), h('h2', null, title)), ...kids);
+
+function classPicker(classes, total) {
+  const subjects = h('div', { class: 'subjects' });
+  let pick = classes.some(c => c.name === myClass()) ? myClass() : '';
+  const tiles = classes.map(c => h('button', { class: 'ctile', type: 'button', 'aria-pressed': 'false', 'data-class': c.name, 'aria-label': `${c.name}, ${c.count} documents`,
+    onclick: () => select(c.name, true) },
+    h('b', null, shortClass(c.name)), h('small', null, `${c.count} ${c.count === 1 ? 'file' : 'files'}`)));
+  async function select(name, byUser) {
+    pick = name;
+    localStorage.setItem('gcm_class', name);
+    tiles.forEach(t => t.setAttribute('aria-pressed', String(t.dataset.class === name)));
+    subjects.replaceChildren(h('p', { class: 'hint' }, 'Loading subjects…'));
+    try {
+      const d = await api('/api/explore?' + new URLSearchParams({ limit: 1, class: name }));
+      if (pick !== name) return; // a newer choice won
+      const list = d.facets.subjects.filter(x => x.count > 0).sort(byNumber);
+      subjects.replaceChildren(
+        ...list.map((x, i) => h('a', { class: 'stile', style: `--i:${i}`, href: filterHash({ class: name, subject: x.name, sort: 'new' }) },
+          h('b', null, x.name), h('small', null, `${x.count} ${x.count === 1 ? 'file' : 'files'}`), h('i', { 'aria-hidden': 'true' }, '→'))),
+        h('a', { class: 'stile all', style: `--i:${list.length}`, href: filterHash({ class: name, sort: 'new' }) },
+          h('b', null, `Everything in ${name}`), h('small', null, `${d.total} ${d.total === 1 ? 'file' : 'files'}`), h('i', { 'aria-hidden': 'true' }, '→')));
+      if (byUser) { announce(`${list.length} subjects for ${name}`); subjects.closest('.step').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
+    } catch {
+      if (pick === name) subjects.replaceChildren(h('p', { class: 'hint' }, 'Could not load subjects. ', h('button', { class: 'btn', type: 'button', onclick: () => select(name) }, 'Try again')));
+    }
+  }
+  const out = [
+    step('01', 'Which class are you in?', h('div', { class: 'ctiles', role: 'group', 'aria-label': 'Choose your class' }, tiles)),
+    step('02', 'Pick a subject', subjects),
+  ];
+  if (pick) select(pick); else subjects.replaceChildren(h('p', { class: 'hint' }, 'Choose your class above and your subjects appear here. We remember it for next time.'));
+  return out;
+}
+
+function homeView(d, home, notices) {
+  const search = h('form', { class: 'hsearch', role: 'search', onsubmit: e => {
+    e.preventDefault();
+    const q = e.target.elements.hq.value.trim();
+    if (q) location.hash = filterHash({ q, sort: 'new' });
+  } },
+    h('input', { name: 'hq', type: 'search', placeholder: 'Chapter or topic…', 'aria-label': 'Search notes', enterkeyhint: 'search', autocomplete: 'off' }),
+    h('button', { type: 'submit' }, 'Search'));
+  const latest = notices[0];
+  const hero = h('header', { class: 'hero' },
+    h('p', { class: 'eyebrow' }, `${greeting()} · GCM Convent School study portal`),
+    h('h1', null, 'Learning together, ', h('span', null, 'working together.')),
+    h('p', { class: 'lead' }, `${home.files} notes, papers and worksheets from your teachers. Free to read, no sign-in needed.`),
+    search,
+    latest ? h('a', { class: 'latest', href: '#/notices' }, h('em', null, 'Latest'), h('span', null, latest.title), h('i', { 'aria-hidden': 'true' }, '→')) : null);
+  const classes = [...d.facets.classes].filter(c => c.count > 0).sort(byNumber);
+  const recent = home.recent.length
+    ? h('section', { class: 'step reveal' }, h('div', { class: 'step-head' }, h('span', { class: 'step-no', 'aria-hidden': 'true' }, 'New'), h('h2', null, 'Fresh from your teachers')), items(home.recent, true))
+    : empty('📂', 'Nothing has been added yet. New uploads appear here after the next sync.');
+  return [
+    hero,
+    ME ? progressCard(home.files) : null, // returning students resume first
+    classes.length ? classPicker(classes, home.files) : null,
+    recent,
+    ME ? null : progressCard(home.files), // visitors meet the sign-up pitch last
+  ];
+}
+
+// Sections fade up as they scroll into view; content stays visible without motion support.
+const revealer = ('IntersectionObserver' in window && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+  ? new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); revealer.unobserve(e.target); } }), { rootMargin: '0px 0px -60px 0px' })
+  : null;
+function revealAll() { app.querySelectorAll('.reveal').forEach(e => { if (revealer) { e.classList.add('wait'); revealer.observe(e); } }); }
+
 function exploreURL(f) {
   const params = new URLSearchParams({ limit: hasFilters(f) ? 24 : 1 });
   for (const k of FKEYS) if (f[k]) params.set(k, f[k]);
@@ -455,11 +529,20 @@ async function pageLibrary(f, rid) {
   const extra = (key, label, allLabel, options) => options.length || f[key] ? dropdown({ key, label, allLabel, options, value: f[key], pill: true }) : null;
 
   if (home) { libTotal = home.files; updateSideProg(); setNoticeCount(notices.length); }
+  document.body.classList.toggle('is-home', dashboard);
+  if (dashboard) {
+    app.replaceChildren(...homeView(d, home, notices).flat().filter(Boolean));
+    revealAll();
+    if (!R) document.title = 'UPNOTES · GCM Convent School';
+    announce('Dashboard');
+    return;
+  }
   const out = [];
   const parts = [f.class, f.subject, f.type ? LABELS[f.type] : '', f.year, LEVELS[f.difficulty], f.author, f.q ? `“${f.q}”` : ''].filter(Boolean);
   out.push(h('div', { class: 'page-head' },
-    h('h1', null, dashboard ? greeting() : parts.join(' · ') || 'Results'),
-    h('p', null, dashboard ? 'Pick a class, subject or type to find your notes.' : `${d.total} ${d.total === 1 ? 'document' : 'documents'} found`)));
+    h('a', { class: 'back', href: '#/' }, '← Home'),
+    h('h1', null, parts.join(' · ') || 'Results'),
+    h('p', null, `${d.total} ${d.total === 1 ? 'document' : 'documents'} found`)));
   const active = ['class', 'subject', 'type', 'date', 'year', 'difficulty', 'author'].filter(k => f[k]).length;
   // phones only (see style.css): the dropdowns stay folded away until this is pressed
   const toggle = h('button', { class: 'btn ftoggle', type: 'button', 'aria-expanded': String(filtersOpen), 'aria-controls': 'filterBlocks filterBar',
@@ -476,38 +559,27 @@ async function pageLibrary(f, rid) {
   const sortSel = h('select', { 'aria-label': 'Sort', onchange: e => setFilters({ sort: e.target.value }) },
     SORT_LABELS.map(([v, l]) => h('option', { value: v, selected: f.sort === v }, l)));
   const vb = (v, label, t) => h('button', { class: S.view === v ? 'on' : '', title: t, 'aria-label': t, onclick: () => { S.view = v; localStorage.setItem('gcm_view', v); route(true); } }, label);
-  out.push(h('div', { class: 'bar' + (dashboard ? ' only-dd' : ''), id: 'filterBar' },
+  out.push(h('div', { class: 'bar', id: 'filterBar' },
     h('div', { class: 'chips' },
       dropdown({ key: 'date', label: '📅 Date added', allLabel: 'Date added', options: dates, value: f.date, pill: true }),
       extra('year', '🗓️ Year', 'All years', years),
       extra('difficulty', '🎯 Difficulty', 'All levels', levels),
       extra('author', '✍️ Author', 'All authors', authors),
       f.q ? h('span', { class: 'chip on' }, `“${f.q}”`) : null,
-      dashboard ? null : h('button', { class: 'chip', onclick: clear }, '✕ Clear filters')),
-    dashboard ? null : h('div', { class: 'tools' }, sortSel, h('div', { class: 'seg' }, vb('grid', '▦', 'Grid view'), vb('list', '☰', 'List view')))));
+      h('button', { class: 'chip', onclick: clear }, '✕ Clear filters')),
+    h('div', { class: 'tools' }, sortSel, h('div', { class: 'seg' }, vb('grid', '▦', 'Grid view'), vb('list', '☰', 'List view')))));
 
-  if (dashboard) {
-    if (notices.length) {
-      out.push(h('div', { class: 'sec-row' }, h('h2', { class: 'sec' }, '📢 Notice board'),
-        notices.length > 3 ? h('a', { class: 'more', href: '#/notices' }, `View all ${notices.length} →`) : null));
-      out.push(h('div', { class: 'notices' }, notices.slice(0, 3).map(noticeCard)));
-    }
-    out.push(progressCard(home.files));
-    if (home.recent.length) out.push(section('📚 New books & notes', items(home.recent, true)));
-    else out.push(empty('📂', 'Nothing has been added yet. New uploads appear here after the next sync.'));
+  const holder = h('div', null);
+  if (d.items.length) {
+    holder.append(items(d.items, true));
+    appendMore(holder, d, f);
   } else {
-    const holder = h('div', null);
-    if (d.items.length) {
-      holder.append(items(d.items, true));
-      appendMore(holder, d, f);
-    } else {
-      holder.append(empty('🔍', 'No documents match these filters.', h('button', { class: 'btn pri', onclick: clear }, 'Clear filters')));
-    }
-    out.push(holder);
+    holder.append(empty('🔍', 'No documents match these filters.', h('button', { class: 'btn pri', onclick: clear }, 'Clear filters')));
   }
+  out.push(holder);
   app.replaceChildren(...out.flat().filter(Boolean));
   if (!R) document.title = 'UPNOTES · GCM Convent School'; // the reader may already be open on top
-  announce(dashboard ? 'Dashboard' : `${d.total} ${d.total === 1 ? 'document' : 'documents'} found`);
+  announce(`${d.total} ${d.total === 1 ? 'document' : 'documents'} found`);
 }
 function appendMore(holder, d, f) {
   let offset = d.items.length;
@@ -577,6 +649,7 @@ const isLibrary = hash => hash === '#/' || hash === '#' || hash.startsWith('#/?'
 async function renderBase(hash) {
   const rid = ++renderId;
   const lib = isLibrary(hash);
+  document.body.classList.remove('is-home');
   const f = lib ? readFilters(hash) : null;
   if (document.activeElement !== $('#q')) $('#q').value = lib ? f.q : '';
   // Re-rendering the library after a dropdown change keeps the page in place (no skeleton flash).
