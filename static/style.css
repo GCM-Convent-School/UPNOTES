@@ -140,6 +140,8 @@ h2.sec{font-size:20px;font-weight:700;margin:28px 0 14px;display:flex;align-item
 .dd-menu li em{font-style:normal;font-size:12px;opacity:.75}
 .dd-menu li.zero{opacity:.45}
 .filter-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+.btn.ftoggle{display:none}
+.ftoggle em{font-style:normal;font-size:12px;min-width:22px;padding:1px 7px;border-radius:var(--r-pill);background:var(--deep-navy);color:var(--white)}
 
 /* ===== progress ===== */
 .prog{height:8px;background:var(--navy-tint);border-radius:var(--r-pill);overflow:hidden}
@@ -157,7 +159,7 @@ h2.sec{font-size:20px;font-weight:700;margin:28px 0 14px;display:flex;align-item
 .cont{display:flex;flex-direction:column;gap:10px}
 .cont a{display:block;background:var(--white-10);border-radius:var(--r-sm);padding:10px 14px;color:var(--white)}
 .cont a:hover{background:var(--white-16)}
-.cont .t{font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:6px}
+.cont .t{font-weight:600;font-size:14px;overflow-wrap:anywhere;margin-bottom:6px}
 .cont .none{color:var(--white-85);font-size:14px;padding:6px 0}
 
 /* ===== cards ===== */
@@ -169,7 +171,7 @@ h2.sec{font-size:20px;font-weight:700;margin:28px 0 14px;display:flex;align-item
 .card.f-notes .thumb,.card.f-revision .thumb{background:var(--navy-tint)}
 .card.f-papers .thumb,.card.f-worksheets .thumb{background:var(--orange-tint)}
 .card .body{padding:12px 16px 16px;flex:1;display:flex;flex-direction:column;gap:7px}
-.card .name{font-weight:700;font-size:15.5px;line-height:1.35;color:var(--navy);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word;cursor:pointer}
+.card .name{font-weight:700;font-size:15.5px;line-height:1.35;color:var(--navy);overflow-wrap:anywhere;cursor:pointer}
 .meta{font-size:12.5px;color:var(--mute);display:flex;flex-wrap:wrap;gap:4px 10px}
 .path{font-size:12px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
 a.path:hover{text-decoration:underline;color:var(--navy)}
@@ -196,7 +198,7 @@ a.path:hover{text-decoration:underline;color:var(--navy)}
 .row:hover{background:var(--bg)}
 .row .ico{font-size:24px;width:44px;height:44px;border-radius:var(--r-sm);background:var(--navy-tint);display:flex;align-items:center;justify-content:center;flex:none}
 .row .main{flex:1;min-width:0;cursor:pointer}
-.row .main .name{font-weight:600;color:var(--navy);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .main .name{font-weight:600;color:var(--navy);overflow-wrap:anywhere}
 .row .rside{display:flex;gap:6px;align-items:center;flex:none}
 .row .star{position:static;box-shadow:none;background:var(--navy-tint);border-color:transparent;width:36px;height:36px}
 .row .star.on{background:var(--navy);color:var(--gold)}
@@ -269,6 +271,14 @@ td.err{background:var(--orange-tint);font-weight:700}
   .rbar .lbl{display:none}
   .page-head h1{font-size:24px}
   .panel{padding:16px}
+  /* title gets the full line; badges and buttons move below it */
+  .row{flex-wrap:wrap;row-gap:8px}
+  .row .rside{width:100%;flex-wrap:wrap;justify-content:flex-end}
+  .row .rside .badges{margin-right:auto}
+  /* filters fold behind one button */
+  .btn.ftoggle{display:flex;width:100%;border:1px solid var(--navy-border);background:var(--white);margin:4px 0 10px}
+  .ftoggle[aria-expanded=true]{border-color:var(--orange)}
+  .ftoggle[aria-expanded=false]~.blocks,.ftoggle[aria-expanded=false]~.bar .dd,.ftoggle[aria-expanded=false]~.bar.only-dd{display:none}
 }
 @media(max-width:480px){
   .topbar{padding:10px 12px;gap:8px}

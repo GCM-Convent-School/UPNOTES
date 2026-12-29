@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"io/fs"
 	"log"
@@ -13,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -22,6 +25,7 @@ type App struct {
 	syncer     *Syncer
 	cache      *Cache
 	static     fs.FS
+	etags      sync.Map // static file name -> content-hash ETag
 	limits     *limiter
 	authLimits *limiter
 	g          googleState
@@ -93,6 +97,9 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("DELETE /api/admin/tokens/{id}", a.adminRevokeToken)
 	mux.HandleFunc("GET /api/admin/library", a.adminLibrary)
 	mux.HandleFunc("PUT /api/admin/library/{id}", a.adminAssign)
+	mux.HandleFunc("DELETE /api/admin/library/{id}", a.adminDeleteFile)
+	mux.HandleFunc("GET /api/admin/overview", a.adminOverview)
+	mux.HandleFunc("POST /api/admin/uploads/preview", a.adminUploadPreview)
 	mux.HandleFunc("GET /api/admin/google", a.googleStatus)
 	mux.HandleFunc("POST /api/admin/google/credentials", a.googleSaveCreds)
 	mux.HandleFunc("DELETE /api/admin/google/credentials", a.googleClearCreds)
@@ -133,9 +140,23 @@ func (a *App) page(w http.ResponseWriter, r *http.Request, name string) {
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	a.serveStatic(w, r, name, "text/html; charset=utf-8", b)
+}
+
+// serveStatic sends an embedded file with an ETag derived from its content. "no-cache" makes
+// browsers revalidate every time, so an unchanged file costs an empty 304 and a file changed by
+// a deploy is never served stale. Hashes are remembered because a.static is fixed for the
+// life of the process.
+func (a *App) serveStatic(w http.ResponseWriter, r *http.Request, name, ctype string, b []byte) {
+	tag, ok := a.etags.Load(name)
+	if !ok {
+		sum := sha256.Sum256(b)
+		tag, _ = a.etags.LoadOrStore(name, `"`+hex.EncodeToString(sum[:16])+`"`)
+	}
+	w.Header().Set("Content-Type", ctype)
 	w.Header().Set("Cache-Control", "no-cache")
-	w.Write(b)
+	w.Header().Set("ETag", tag.(string))
+	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(b)) // answers If-None-Match with 304
 }
 
 func truncateUTF8(s string, maxBytes int) string {
@@ -167,13 +188,7 @@ func (a *App) staticFile(w http.ResponseWriter, r *http.Request) {
 	if ct == "" {
 		ct = "application/octet-stream"
 	}
-	w.Header().Set("Content-Type", ct)
-	if strings.HasPrefix(name, "vendor/") {
-		w.Header().Set("Cache-Control", "public, max-age=604800")
-	} else {
-		w.Header().Set("Cache-Control", "no-cache")
-	}
-	w.Write(b)
+	a.serveStatic(w, r, name, ct, b)
 }
 
 func (a *App) browse(w http.ResponseWriter, r *http.Request) {

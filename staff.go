@@ -276,18 +276,12 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// every past paper needs a year: the one given, else one in the file name. Checked before anything is stored.
-	years := make([]int, len(files))
+	plans := make([]filing, len(files))
 	for i, fh := range files {
-		years[i] = year
-		_, _, ft := detectNotes(fh.Filename, title)
-		if typ != "" {
-			ft = typ
-		}
-		if ft == "papers" && year == 0 {
-			if years[i] = yearInName(fh.Filename + " " + title); years[i] == 0 {
-				jerr(w, 400, "enter the year of the past paper")
-				return
-			}
+		plans[i] = planFiling(fh.Filename, title, filing{class, subject, typ, chapter, year})
+		if plans[i].Type == "papers" && plans[i].Year == 0 {
+			jerr(w, 400, "enter the year of the past paper")
+			return
 		}
 	}
 	var ids, filed []string
@@ -298,30 +292,8 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var id string
-		dc, ds, dt := detectNotes(fh.Filename, title)
-		fc, fs, ft := class, subject, typ
-		if fc == "" {
-			fc = normClass(dc)
-		}
-		if fs == "" {
-			fs = normSubject(ds)
-		}
-		fch := chapter
-		if fch == "" {
-			fch = detectChapter(fh.Filename, title)
-		}
-		if ft == "" {
-			ft = dt
-		}
-		if ft == "" {
-			ft = "notes"
-		}
-		if fc == "" {
-			fc = unsortedClass
-		}
-		if fs == "" {
-			fs = unsortedSubject
-		}
+		p := plans[i]
+		fc, fs, ft, fch := p.Class, p.Subject, p.Type, p.Chapter
 		if toDrive {
 			id, err = a.uploadToDrive(ctx, f, fh.Size, fh.Filename, title, fc, fs, ft, fch)
 		} else {
@@ -340,7 +312,7 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request) {
 			jerr(w, 400, fh.Filename+": "+err.Error())
 			return
 		}
-		if err := a.db.setMeta(id, Meta{Year: years[i], Difficulty: level, Author: author}); err != nil {
+		if err := a.db.setMeta(id, Meta{Year: p.Year, Difficulty: level, Author: author}); err != nil {
 			jerr(w, 500, "uploaded, but year/difficulty/author could not be saved")
 			return
 		}
@@ -357,7 +329,9 @@ func (a *App) adminListUploads(w http.ResponseWriter, r *http.Request) {
 	if !a.adminOK(w, r) {
 		return
 	}
-	rows, err := a.db.Query(`SELECT id,name,size,modified,material,class_name,subject,views,downloads FROM nodes WHERE substr(id,1,4)=? OR id IN (SELECT file_id FROM drive_uploads) ORDER BY modified DESC LIMIT 500`, uploadPrefix)
+	rows, err := a.db.Query(`SELECT n.id,n.name,n.size,n.modified,n.material,n.class_name,n.subject,n.views,n.downloads,
+ COALESCE(m.year,0),COALESCE(m.difficulty,''),COALESCE(m.author,'') FROM nodes n LEFT JOIN file_meta m ON m.file_id=n.id
+ WHERE substr(n.id,1,4)=? OR n.id IN (SELECT file_id FROM drive_uploads) ORDER BY n.modified DESC LIMIT 500`, uploadPrefix)
 	if err != nil {
 		jerr(w, 500, "database error")
 		return
@@ -365,15 +339,14 @@ func (a *App) adminListUploads(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 	out := []map[string]any{}
 	for rows.Next() {
-		var id, name, mod, mat, cls, sub string
+		var id, name, mod, mat, cls, sub, diff, author string
 		var size int64
-		var v, d int
-		if rows.Scan(&id, &name, &size, &mod, &mat, &cls, &sub, &v, &d) == nil {
-			out = append(out, map[string]any{"id": id, "name": name, "size": size, "modified": mod, "type": mat, "class": cls, "subject": sub, "views": v, "downloads": d, "drive": !strings.HasPrefix(id, uploadPrefix)})
+		var v, d, year int
+		if rows.Scan(&id, &name, &size, &mod, &mat, &cls, &sub, &v, &d, &year, &diff, &author) == nil {
+			out = append(out, map[string]any{"id": id, "name": name, "size": size, "modified": mod, "type": mat, "class": cls, "subject": sub, "views": v, "downloads": d,
+				"year": year, "difficulty": diff, "author": author, "drive": !strings.HasPrefix(id, uploadPrefix)})
 		}
 	}
-	rows.Close()
-	a.addMeta(out)
 	writeJSON(w, 200, map[string]any{"items": out})
 }
 
@@ -459,52 +432,7 @@ func (a *App) storeUpload(src io.Reader, filename, title, class, subject, typ, c
 	return id, nil
 }
 
-// ---------- library: assign class / subject / type to any file ----------
-
-func (a *App) adminLibrary(w http.ResponseWriter, r *http.Request) {
-	if !a.adminOK(w, r) {
-		return
-	}
-	q := r.URL.Query()
-	where, args := []string{"is_folder=0"}, []any{}
-	if t := strings.TrimSpace(q.Get("q")); t != "" {
-		where = append(where, "(name LIKE ? ESCAPE '\\' OR id IN (SELECT file_id FROM file_meta WHERE author LIKE ? ESCAPE '\\'))")
-		p := "%" + likeEscape(truncateUTF8(t, 80)) + "%"
-		args = append(args, p, p)
-	}
-	if q.Get("filter") == "unassigned" {
-		where = append(where, "(class_name='' OR subject='')")
-	}
-	if q.Get("filter") == "noyear" {
-		where = append(where, "material='papers' AND id NOT IN (SELECT file_id FROM file_meta WHERE year>0)")
-	}
-	off, _ := strconv.Atoi(q.Get("offset"))
-	if off < 0 {
-		off = 0
-	}
-	var total int
-	a.db.QueryRow(`SELECT COUNT(*) FROM nodes WHERE `+strings.Join(where, " AND "), args...).Scan(&total)
-	rows, err := a.db.Query(`SELECT id,name,material,class_name,subject,size,modified,(SELECT COUNT(*) FROM overrides o WHERE o.file_id=nodes.id) FROM nodes WHERE `+
-		strings.Join(where, " AND ")+` ORDER BY modified DESC, name LIMIT 50 OFFSET ?`, append(args, off)...)
-	if err != nil {
-		jerr(w, 500, "database error")
-		return
-	}
-	defer rows.Close()
-	out := []map[string]any{}
-	for rows.Next() {
-		var id, name, mat, cls, sub, mod string
-		var size int64
-		var ov int
-		if rows.Scan(&id, &name, &mat, &cls, &sub, &size, &mod, &ov) == nil {
-			out = append(out, map[string]any{"id": id, "name": name, "type": mat, "class": cls, "subject": sub, "size": size,
-				"modified": mod, "upload": strings.HasPrefix(id, uploadPrefix), "manual": ov > 0})
-		}
-	}
-	rows.Close()
-	a.addMeta(out)
-	writeJSON(w, 200, map[string]any{"items": out, "total": total})
-}
+// ---------- library: assign class / subject / type to any file (list: adminapi.go) ----------
 
 func (a *App) adminAssign(w http.ResponseWriter, r *http.Request) {
 	if a.adminOK(w, r) {
@@ -607,11 +535,4 @@ func compact(parts ...string) []string {
 		}
 	}
 	return out
-}
-
-func (a *App) addMeta(items []map[string]any) {
-	for _, it := range items {
-		m := a.db.getMeta(it["id"].(string))
-		it["year"], it["difficulty"], it["author"] = m.Year, m.Difficulty, m.Author
-	}
 }

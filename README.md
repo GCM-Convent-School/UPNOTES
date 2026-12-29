@@ -24,7 +24,7 @@ Class and subject come from the Drive folder names: a folder named like `Class 1
 A file is tagged automatically if its name or folder path contains: `past paper`, `sample paper`, `board paper`, `question paper` → **Past Papers**;
 `worksheet`, `assignment`, `practice` → **Worksheets**; `revision`, `summary`, `formula`, `cheat sheet` → **Revision Summaries**; anything else → **Class Notes**. `question bank` / `q bank` → **Question Bank**.
 
-Each file can also carry a **year** (asked for every past paper), an optional **difficulty** (Easy, Medium, Hard) and an optional **author**. Set them when uploading or in *Assign class*; they survive Drive syncs. A past paper with no year gets the one in its file name (after each sync and at startup); a year you set is never changed.
+Each file can also carry a **year** (asked for every past paper), an optional **difficulty** (Easy, Medium, Hard) and an optional **author**. Set them when uploading or in *Library*; they survive Drive syncs. A past paper with no year gets the one in its file name (after each sync and at startup); a year you set is never changed.
 Only PDF files and folders are shown.
 
 ## 1. Connect Google Drive (one time)
@@ -103,7 +103,7 @@ A versioned REST API lives at `/api/v1` (read or read & write tokens generated i
 
 - Open `/admin`. Sign in with an **admin account** (username *or* mobile number + password), or with the main **admin token** from `.env`.
 - Admin accounts can **write notices**, **upload notes** (PDF, up to 25 MB each, several at once; choose class, subject and type), manage students and trigger a Drive sync. Uploaded notes show up for students immediately and are never removed by the Google Drive sync. Files are stored in `data/uploads` (change with `UPLOAD_DIR`).
-- Only the main admin token can add or remove admin (teacher) accounts (*Teachers* tab). You can also create the first admin account from `.env`:
+- Only the main admin token can add or remove admin (teacher) accounts (*Teachers* section). You can also create the first admin account from `.env`:
   `ADMIN_USERNAME`, `ADMIN_PASSWORD`, optional `ADMIN_PHONE` and `ADMIN_NAME` (created once, at startup, if the username does not exist).
 - Student accounts can never sign in as admin; admin rights are only set by the token holder or by `.env`.
 
@@ -121,8 +121,8 @@ Notes: access is `drive.readonly`. The long-term Google token is kept in the por
 ## Uploading notes, assigning class, renaming
 
 - **Upload notes (`/admin`):** choose PDFs, the class, subject and type. When Google Drive is connected (with a folder chosen), each file is saved **into your Drive folder** as `Class › Subject › Type` (folders are created automatically) and students see it straight away. The next sync picks up the same file, so nothing is duplicated. Without a Drive connection the file is kept in the portal (`data/uploads`).
-- **Permission:** saving into Drive needs read-and-write access to the connected Google account. If you connected earlier with read-only access, the *Drive sync* tab shows **Reconnect Google** — approve the new permission once. Deleting an uploaded file moves it to the **Drive trash** (recoverable).
-- **Assign class tab:** every file (from Drive or uploaded) shows its **name**, class, subject and type. Edit any of them and press *Save*. Renaming also renames the file in Google Drive when write access is on (otherwise the new name is kept in the portal). All choices are kept on every future sync. Class and subject are tidied automatically (`class 10` → `Class 10`, `science` → `Science`).
+- **Permission:** saving into Drive needs read-and-write access to the connected Google account. If you connected earlier with read-only access, the *Google Drive* section shows **Reconnect Google** — approve the new permission once. Deleting an uploaded file moves it to the **Drive trash** (recoverable).
+- **Library:** every file (from Drive or uploaded), 50 a page, with search and filters. Open one to edit it, or tick several to change or delete them together. Deleting moves the Drive copy to the Drive trash. Renaming also renames the file in Google Drive when write access is on (otherwise the new name is kept in the portal). All choices are kept on every future sync. Class and subject are tidied automatically (`class 10` → `Class 10`, `science` → `Science`).
 
 ## Admin sign-in (mobile OTP)
 
@@ -130,4 +130,4 @@ Admins sign in at `/admin` with their **registered mobile number** and a one-tim
 
 **Dummy mode (current):** no SMS service is connected, so nothing is texted. The code is `ADMIN_DUMMY_OTP` from `.env`, or a random 6-digit code created once and kept in the database (`settings` → `admin_dummy_otp`). Anyone who knows that code and an admin's number can sign in, so keep it private and connect a real SMS service before the portal is used publicly.
 
-**Email + password admins:** an admin account that has an email saved (Teachers tab, or `ADMIN_EMAIL` with `ADMIN_USERNAME`/`ADMIN_PASSWORD` at first start) can also sign in at `/admin` with *Email & password*. Accounts with only a mobile number use the OTP. Only admin accounts work at `/admin`; student accounts cannot. The Teachers tab (add or remove admins) needs the server `ADMIN_TOKEN`.
+**Email + password admins:** an admin account that has an email saved (Teachers section, or `ADMIN_EMAIL` with `ADMIN_USERNAME`/`ADMIN_PASSWORD` at first start) can also sign in at `/admin` with *Email & password*. Accounts with only a mobile number use the OTP. Only admin accounts work at `/admin`; student accounts cannot. The Teachers section (add or remove admins) needs the server `ADMIN_TOKEN`.

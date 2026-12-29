@@ -10,7 +10,7 @@ import (
 )
 
 // Note types ("Class Notes", "Past Papers", ...). The four built-in ones can be renamed and
-// admins can add their own (e.g. "Chapterwise Notes") in the Settings tab. They live in the
+// admins can add their own (e.g. "Chapterwise Notes") under Classes and types. They live in the
 // database table note_types and are kept in memory here.
 
 type NoteType struct {

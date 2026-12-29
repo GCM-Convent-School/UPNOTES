@@ -1,7 +1,15 @@
 'use strict';
 const $ = s => document.querySelector(s);
-let token = sessionStorage.getItem('gcm_admin') || '', isToken = !!token, timer;
+const $$ = s => [...document.querySelectorAll(s)];
+let token = sessionStorage.getItem('gcm_admin') || '';
+let me = null, section = '', pollTimer;
 const el = (tag, attrs, ...kids) => { const e = document.createElement(tag); Object.assign(e, attrs || {}); e.append(...kids.filter(k => k != null)); return e; };
+const opt = (value, label) => el('option', { value }, label == null ? value : label);
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const when = s => (s || '').replace('T', ' ').replace('Z', '');
+const fmtSize = b => b < 1048576 ? Math.max(1, Math.round(b / 1024)) + ' KB' : (b / 1048576).toFixed(1) + ' MB';
+const maxYear = new Date().getFullYear() + 1;
+const LEVELS = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
 
 async function call(path, method, payload, form) {
   const headers = {};
@@ -9,44 +17,162 @@ async function call(path, method, payload, form) {
   if (payload) headers['Content-Type'] = 'application/json';
   const r = await fetch(path, { method: method || 'GET', headers, body: form || (payload ? JSON.stringify(payload) : undefined) });
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(data.error || r.statusText), { status: r.status });
+  if (!r.ok) {
+    if (r.status === 401 && me) showLogin('Your session ended — please sign in again.');
+    throw Object.assign(new Error(data.error || r.statusText), { status: r.status });
+  }
   return data;
 }
-const showLogin = msg => { $('#dash').hidden = true; $('#login').hidden = false; $('#lerr').textContent = msg ? (msg.startsWith('⚠') ? msg : '⚠ ' + msg) : ''; clearTimeout(timer); };
 
+// say shows a status line: kind "ok", "err" or "" (neutral).
+function say(sel, text, kind) {
+  const m = $(sel);
+  m.textContent = !text ? '' : (kind === 'ok' && !text.startsWith('✓') ? '✓ ' : kind === 'err' && !text.startsWith('⚠') ? '⚠ ' : '') + text;
+  m.className = 'msg' + (kind ? ' ' + kind : '');
+}
+
+// ask is the confirmation box; it resolves true only when the OK button is pressed.
+function ask(title, text, okLabel) {
+  const d = $('#ask');
+  $('#atitle').textContent = title; $('#atext').textContent = text; $('#ayes').textContent = okLabel || 'OK';
+  d.returnValue = 'no'; d.showModal();
+  return new Promise(res => d.addEventListener('close', () => res(d.returnValue === 'yes'), { once: true }));
+}
+
+/* ----- shared lists, fetched once and only when a section needs them ----- */
+let TYPES = {}, typeList = [], typesP, catalogP;
+function getTypes(force) {
+  if (force || !typesP) {
+    typesP = fetch('/api/types', { cache: 'no-cache' }).then(r => r.json()).then(d => {
+      typeList = d.types;
+      TYPES = Object.fromEntries(d.types.map(t => [t.key, t.label]));
+      fillTypeSelects();
+    });
+    typesP.catch(() => { typesP = null; });
+  }
+  return typesP;
+}
+function refill(sel, options, keep) {
+  const v = keep == null ? sel.value : keep;
+  sel.replaceChildren(...options);
+  if (v && ![...sel.options].some(o => o.value === v)) sel.append(opt(v));
+  sel.value = v;
+}
+const typeOptions = first => [opt('', first), ...typeList.map(t => opt(t.key, t.label))];
+function fillTypeSelects() {
+  refill($('#utype'), typeOptions('Auto-detect'));
+  refill($('#ftype'), typeOptions('All types'), lib.type);
+  refill($('#btype'), typeOptions('Leave unchanged'));
+  refill($('#etype'), typeList.map(t => opt(t.key, t.label)));
+}
+
+let catalog = { classes: [], subjects: [], by_class: {}, chapters: {}, authors: [], years: [] };
+const dropCatalog = () => { catalogP = null; };
+function getCatalog() {
+  if (!catalogP) {
+    catalogP = call('/api/admin/catalog').then(c => { catalog = c; fillCatalog(); });
+    catalogP.catch(() => { catalogP = null; });
+  }
+  return catalogP;
+}
+function fillCatalog() {
+  const c = catalog;
+  $('#clsList').replaceChildren(...c.classes.map(n => opt(n)));
+  $('#subList').replaceChildren(...c.subjects.map(n => opt(n)));
+  $('#authList').replaceChildren(...c.authors.map(n => opt(n)));
+  const classes = [...new Set(['Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10', ...c.classes])];
+  refill($('#ucls'), [opt('', 'Auto-detect from file name'), ...classes.map(n => opt(n))]);
+  refill($('#fcls'), [opt('', 'All classes'), ...c.classes.map(n => opt(n))], lib.class);
+  refill($('#fsub'), [opt('', 'All subjects'), ...c.subjects.map(n => opt(n))], lib.subject);
+  refill($('#fyear'), [opt('', 'All years'), ...c.years.map(n => opt(String(n)))], lib.year);
+  fillChapters();
+  const box = $('#cat'); box.replaceChildren();
+  if (!c.classes.length) box.append(el('p', { className: 'muted' }, 'No classes yet. Add one above, or just upload notes and they are filed automatically.'));
+  for (const cl of c.classes) box.append(el('p', { className: 'catrow' }, el('b', {}, cl + ': '), (c.by_class[cl] || []).join(', ') || el('span', { className: 'muted' }, 'no subjects yet')));
+}
+const norm = v => { v = (v || '').trim(); if (/^\d+$/.test(v)) v = 'Class ' + v; return v.replace(/\s+/g, ' ').replace(/(^|\s)([a-z])/g, (m, s, ch) => s + ch.toUpperCase()); };
+function fillChapters() { // chapter suggestions for the chosen class + subject
+  const inTypes = section === 'types';
+  const k = norm($(inTypes ? '#ccls' : '#ucls').value) + '|' + norm($(inTypes ? '#csub' : '#usub').value);
+  $('#chList').replaceChildren(...(catalog.chapters[k] || []).map(n => opt(n)));
+}
+for (const s of ['#ucls', '#usub', '#ccls', '#csub']) $(s).addEventListener('input', fillChapters);
+for (const s of ['#uyear', '#eyear', '#byear']) $(s).max = maxYear;
+
+/* ----- navigation: the section (and library filters) live in the URL hash ----- */
+const SECTIONS = {
+  home: ['Home', loadHome], library: ['Library', loadLibrarySection], upload: ['Upload', loadUpload], notices: ['Notices', loadNotices],
+  students: ['Students', loadStudents], teachers: ['Teachers', loadStaff], types: ['Classes and types', loadTypesSection],
+  drive: ['Google Drive', loadDrive], api: ['API access', loadTokens]
+};
+function parseHash() {
+  const [name, query] = location.hash.slice(1).split('?');
+  let n = SECTIONS[name] ? name : 'home';
+  if (n === 'teachers' && !(me && me.token)) n = 'home';
+  return [n, new URLSearchParams(query || '')];
+}
+function menu(open) {
+  $('#side').classList.toggle('open', open); $('#scrim').hidden = !open; $('#burger').setAttribute('aria-expanded', String(open));
+}
+function show(focus) {
+  const [name, params] = parseHash();
+  section = name; clearTimeout(pollTimer); menu(false); say('#loaderr', '');
+  $$('dialog[open]').forEach(d => d.close());
+  for (const p of $$('[data-panel]')) p.hidden = p.dataset.panel !== name;
+  for (const a of $$('[data-nav]')) {
+    a.classList.toggle('on', a.dataset.nav === name);
+    if (a.dataset.nav === name) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  }
+  $('#ptitle').textContent = SECTIONS[name][0];
+  document.title = SECTIONS[name][0] + ' – UPNOTES Admin';
+  if (name === 'library') readLibHash(params);
+  load();
+  if (focus) { $('#main').focus({ preventScroll: true }); window.scrollTo(0, 0); }
+}
+async function load() {
+  const name = section;
+  try { await SECTIONS[name][1](); }
+  catch (e) { if (name === section && e.status !== 401) say('#loaderr', 'Could not load this page: ' + e.message, 'err'); }
+}
+window.addEventListener('hashchange', () => { if (me && !googleReturn()) show(true); });
+$('#burger').onclick = () => menu(!$('#side').classList.contains('open'));
+$('#scrim').onclick = () => menu(false);
+$('#side').addEventListener('click', e => { if (e.target.closest('a[data-nav]')) menu(false); });
+$('#skip').onclick = e => { e.preventDefault(); $('#main').focus(); }; // the hash is the section, so no #main
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#side').classList.contains('open')) { menu(false); $('#burger').focus(); } });
+$$('[data-close]').forEach(b => { b.onclick = () => b.closest('dialog').close(); });
+
+// watchSync polls the sync status, only while a sync is running and Home or Drive is open.
+function watchSync() {
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(async () => {
+    if (section !== 'home' && section !== 'drive') return;
+    try {
+      if ((await call('/api/admin/status')).syncing) return watchSync();
+      dropCatalog(); load();
+    } catch (e) { if (e.status !== 401) watchSync(); }
+  }, 2000);
+}
+
+/* ----- sign-in (mobile OTP, email, or the server admin token) ----- */
+function showLogin(msg) {
+  me = null; section = ''; clearTimeout(pollTimer);
+  $$('dialog[open]').forEach(d => d.close());
+  $('#dash').hidden = true; $('#scrim').hidden = true; $('#login').hidden = false;
+  $('#lerr').textContent = msg ? '⚠ ' + msg : '';
+}
 async function start() {
   try {
-    const me = await call('/api/admin/me');
-    $('#login').hidden = true; $('#dash').hidden = false;
-    $('#who').textContent = me.token ? 'main admin (token)' : me.user.name;
-    $('#staffTab').hidden = !me.token;
-    refresh(); loadGoogle();
+    me = await call('/api/admin/me');
   } catch (e) {
     if (token) { token = ''; sessionStorage.removeItem('gcm_admin'); }
-    showLogin(e.status && e.status !== 401 ? e.message : '');
+    return showLogin(e.status && e.status !== 401 ? e.message : '');
   }
+  $('#login').hidden = true; $('#dash').hidden = false;
+  $('#who').textContent = me.token ? 'main admin (token)' : me.user.name;
+  $('#staffNav').hidden = !me.token;
+  if (!googleReturn()) show();
 }
-
-async function refresh() {
-  try {
-    const d = await call('/api/admin/status');
-    $('#info').textContent = `${d.files} documents · automatic sync every ${d.interval_minutes} minutes` +
-      (d.demo ? ' · DEMO MODE (sample data)' : '') + (d.drive_configured ? '' : ' · Google Drive is NOT configured yet (see README)');
-    $('#sync').disabled = d.syncing; $('#sync').textContent = d.syncing ? '⏳ Syncing…' : '🔄 Sync now';
-    const tb = $('#hist'); tb.replaceChildren();
-    for (const l of d.history) {
-      const tr = el('tr');
-      for (const v of [(l.started || '').replace('T', ' ').replace('Z', ''), l.trigger, l.status, l.message]) {
-        tr.append(el('td', { textContent: v, className: v === 'ok' ? 'ok' : v === 'error' ? 'err' : '' }));
-      }
-      tb.append(tr);
-    }
-    loadNotices(); loadStudents(); loadUploads(); if (!$('#staffTab').hidden) loadStaff();
-    clearTimeout(timer); timer = setTimeout(refresh, d.syncing ? 1500 : 15000);
-  } catch (e) { if (e.status === 401) showLogin('Your session ended — please sign in again.'); }
-}
-
-/* ----- login (mobile OTP, or the server admin token) ----- */
 const post = (path, payload) => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
   .then(async r => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'request failed'); return d; });
 let mode = 'otp';
@@ -54,9 +180,9 @@ const setMode = m => {
   mode = m; $('#lerr').textContent = '';
   $('#byOtp').hidden = m !== 'otp'; $('#byEmail').hidden = m !== 'email'; $('#byToken').hidden = m !== 'token';
   $('#tok').required = m === 'token';
-  document.querySelectorAll('.mode').forEach(x => x.style.fontWeight = x.dataset.mode === m ? '700' : '500');
+  $$('.mode').forEach(x => { x.style.fontWeight = x.dataset.mode === m ? '700' : '500'; });
 };
-document.querySelectorAll('.mode').forEach(x => x.onclick = e => { e.preventDefault(); setMode(x.dataset.mode); });
+$$('.mode').forEach(x => { x.onclick = e => { e.preventDefault(); setMode(x.dataset.mode); }; });
 setMode('otp');
 async function sendOtp(e) {
   if (e) e.preventDefault(); $('#lerr').textContent = '';
@@ -85,308 +211,506 @@ $('#f').addEventListener('submit', async e => {
     }
     $('#otp').value = ''; $('#tok').value = ''; $('#apw').value = '';
     await start();
-    if ($('#dash').hidden && !$('#lerr').textContent) $('#lerr').textContent = '⚠ Invalid admin token.';
+    if (!me && !$('#lerr').textContent) $('#lerr').textContent = '⚠ Invalid admin token.';
   } catch (x) { $('#lerr').textContent = '⚠ ' + x.message; }
 });
 $('#out').onclick = async () => {
   sessionStorage.removeItem('gcm_admin'); token = '';
   try { await fetch('/api/auth/logout', { method: 'POST' }); } catch {}
-  location.reload();
+  location.replace('/admin');
 };
 
-/* ----- tabs ----- */
-$('#tabs').addEventListener('click', e => {
-  const b = e.target.closest('button[data-tab]'); if (!b) return;
-  document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x === b));
-  document.querySelectorAll('[data-panel]').forEach(p => { p.hidden = p.dataset.panel !== b.dataset.tab; });
+/* ----- home ----- */
+const tile = (href, value, label, alert) => el('a', { className: 'tile' + (alert ? ' alert' : ''), href }, el('b', {}, String(value)), el('span', {}, label));
+async function loadHome() {
+  const d = await call('/api/admin/overview');
+  const need = [];
+  if (d.unassigned) need.push(tile('#library?filter=unassigned', d.unassigned, `${d.unassigned === 1 ? 'file needs' : 'files need'} a class or subject`, true));
+  if (d.noyear) need.push(tile('#library?filter=noyear', d.noyear, `past ${d.noyear === 1 ? 'paper has' : 'papers have'} no year`, true));
+  if (d.last_sync && d.last_sync.status === 'error') need.push(tile('#drive', '!', 'The last Drive sync failed', true));
+  $('#attention').replaceChildren(...(need.length ? need : [el('p', { className: 'panel' }, '✓ Nothing needs attention.')]));
+  const s = d.last_sync, box = $('#lastsync');
+  box.replaceChildren(
+    el('p', {}, d.syncing ? '⏳ A sync is running now…' : s ? `${s.status === 'ok' ? '✓ Succeeded' : '⚠ Failed'} · ${when(s.finished)} UTC · ${s.message}` : 'No sync has run yet.'),
+    el('p', { className: 'muted' }, (d.drive_configured ? '' : 'Google Drive is not connected yet. ') + (d.demo ? 'Demo mode (sample data). ' : ''), el('a', { className: 'link', href: '#drive' }, 'Google Drive settings')));
+  $('#counts').replaceChildren(tile('#library', d.files, d.files === 1 ? 'file' : 'files'), tile('#students', d.students, d.students === 1 ? 'student' : 'students'),
+    tile('#notices', d.notices, d.notices === 1 ? 'notice showing' : 'notices showing'), tile('#upload', '＋', 'Upload notes'));
+  if (d.syncing) watchSync();
+}
+
+/* ----- library ----- */
+const lib = { q: '', class: '', subject: '', type: '', year: '', filter: '', page: 1 };
+const FILTERS = { q: '#lq', class: '#fcls', subject: '#fsub', type: '#ftype', year: '#fyear', filter: '#lf' };
+let libItems = [], libTotal = 0, libSeq = 0, libTimer, busy = false;
+const selected = new Set();
+
+function readLibHash(params) {
+  for (const k of Object.keys(FILTERS)) {
+    lib[k] = params.get(k) || '';
+    const c = $(FILTERS[k]);
+    if (c.tagName === 'SELECT' && lib[k] && ![...c.options].some(o => o.value === lib[k])) c.append(opt(lib[k]));
+    c.value = lib[k];
+  }
+  lib.page = Math.max(1, parseInt(params.get('page'), 10) || 1);
+  selected.clear(); say('#lmsg', ''); $('#lfails').replaceChildren();
+}
+function libQuery() {
+  const p = new URLSearchParams();
+  for (const k of Object.keys(FILTERS)) if (lib[k]) p.set(k, lib[k]);
+  return p;
+}
+function writeLibHash() {
+  const p = libQuery(); if (lib.page > 1) p.set('page', lib.page);
+  history.replaceState(null, '', '#library' + (String(p) ? '?' + p : ''));
+}
+async function loadLibrarySection() {
+  await Promise.all([getTypes(), getCatalog()]);
+  await loadLibrary();
+}
+async function loadLibrary() {
+  const seq = ++libSeq, p = libQuery();
+  p.set('offset', (lib.page - 1) * 50);
+  const d = await call('/api/admin/library?' + p);
+  if (seq !== libSeq) return;
+  const pages = Math.max(1, Math.ceil(d.total / d.limit));
+  if (lib.page > pages) { lib.page = pages; writeLibHash(); return loadLibrary(); }
+  libItems = d.items; libTotal = d.total;
+  for (const id of [...selected]) if (!libItems.some(f => f.id === id)) selected.delete(id);
+  $('#lcount').textContent = d.total ? `${d.offset + 1}–${d.offset + d.items.length} of ${plural(d.total, 'file')}` : '0 files';
+  $('#lpage').textContent = `Page ${lib.page} of ${pages}`;
+  $('#lprev').disabled = lib.page <= 1; $('#lnext').disabled = lib.page >= pages;
+  $('#llist').replaceChildren(...libItems.map(libRow));
+  if (!libItems.length) $('#llist').append(el('tr', {}, el('td', { colSpan: 6, className: 'muted' }, 'No files match these filters.')));
+  updateSelection();
+}
+const cell = (label, ...kids) => { const td = el('td', {}, ...kids); td.dataset.label = label; return td; };
+const missing = () => el('span', { className: 'flag' }, 'Missing');
+function libRow(f) {
+  const box = el('input', { type: 'checkbox', checked: selected.has(f.id) });
+  box.setAttribute('aria-label', 'Select ' + f.name);
+  box.dataset.id = f.id;
+  box.onchange = () => { if (box.checked) selected.add(f.id); else selected.delete(f.id); updateSelection(); };
+  const name = el('button', { type: 'button', className: 'fname', onclick: () => openEdit(f) }, f.name);
+  const info = [f.upload ? '💾 Portal' : '☁️ Drive', LEVELS[f.difficulty], f.author && '✍ ' + f.author, fmtSize(f.size), f.modified.slice(0, 10), `👁 ${f.views} ⬇ ${f.downloads}`].filter(Boolean).join(' · ');
+  return el('tr', {},
+    el('td', { className: 'sel' }, box),
+    el('td', { className: 'nm' }, name, el('small', { className: 'muted' }, info)),
+    cell('Class', f.class && f.class !== 'Unsorted' ? f.class : missing()),
+    cell('Subject', f.subject || missing()),
+    cell('Type', TYPES[f.type] || f.type),
+    cell('Year', f.year ? String(f.year) : f.type === 'papers' ? missing() : '–'));
+}
+function updateSelection() {
+  $('#bulkbar').hidden = !selected.size;
+  $('#selcount').textContent = `${selected.size} selected`;
+  const all = $('#selall');
+  all.checked = !!libItems.length && selected.size === libItems.length;
+  all.indeterminate = !!selected.size && selected.size < libItems.length;
+  for (const b of $$('#llist input[type=checkbox]')) b.closest('tr').classList.toggle('on', b.checked);
+}
+$('#selall').onchange = e => {
+  selected.clear();
+  if (e.target.checked) libItems.forEach(f => selected.add(f.id));
+  $$('#llist input[type=checkbox]').forEach(b => { b.checked = selected.has(b.dataset.id); });
+  updateSelection();
+};
+function refilter(resetPage) {
+  if (resetPage) lib.page = 1;
+  selected.clear(); say('#lmsg', ''); $('#lfails').replaceChildren(); writeLibHash();
+  loadLibrary().catch(e => say('#lmsg', e.message, 'err'));
+}
+for (const [k, s] of Object.entries(FILTERS)) {
+  $(s).addEventListener(k === 'q' ? 'input' : 'change', () => {
+    lib[k] = $(s).value; clearTimeout(libTimer);
+    libTimer = setTimeout(() => refilter(true), k === 'q' ? 300 : 0);
+  });
+}
+$('#fclear').onclick = () => { for (const [k, s] of Object.entries(FILTERS)) lib[k] = $(s).value = ''; refilter(true); };
+$('#lprev').onclick = () => { lib.page--; refilter(); };
+$('#lnext').onclick = () => { lib.page++; refilter(); };
+
+/* ----- one file (side panel) ----- */
+let editing = null;
+const showEditYear = () => { $('#eyearbox').hidden = $('#etype').value !== 'papers'; };
+$('#etype').addEventListener('change', showEditYear);
+function openEdit(f) {
+  editing = f;
+  say('#emsg', '');
+  $('#einfo').textContent = [f.upload ? 'Stored in the portal' : 'In Google Drive', fmtSize(f.size), 'changed ' + f.modified.slice(0, 10), `${f.views} views, ${f.downloads} downloads`,
+    f.manual ? 'class and subject set by hand' : f.upload ? '' : 'class and subject from the folders'].filter(Boolean).join(' · ');
+  $('#ename').value = f.name.replace(/\.pdf$/i, ''); $('#ecls').value = f.class; $('#esub').value = f.subject;
+  refill($('#etype'), typeList.map(t => opt(t.key, t.label)), f.type);
+  $('#eyear').value = f.year || ''; $('#ediff').value = f.difficulty; $('#eauthor').value = f.author;
+  $('#eopen').href = '/files/' + encodeURIComponent(f.id) + '/view';
+  showEditYear(); $('#edit').showModal();
+}
+$('#eform').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = editing, typ = $('#etype').value;
+  $('#esave').disabled = true; say('#emsg', 'Saving…');
+  try {
+    const r = await call('/api/admin/library/' + encodeURIComponent(f.id), 'PUT', {
+      class: $('#ecls').value, subject: $('#esub').value, type: typ, name: $('#ename').value, difficulty: $('#ediff').value, author: $('#eauthor').value,
+      ...(typ === 'papers' ? { year: Number($('#eyear').value) || 0 } : {})
+    });
+    $('#edit').close(); dropCatalog();
+    await loadLibrarySection();
+    say('#lmsg', r.renamed_in_drive ? `Saved “${r.name}” (renamed in Google Drive too).` : `Saved “${r.name}”.`, 'ok');
+  } catch (x) { say('#emsg', x.message, 'err'); }
+  $('#esave').disabled = false;
+});
+$('#edel').onclick = () => deleteFiles([editing]);
+
+/* ----- delete and bulk edit ----- */
+function deleteWarning(files) {
+  const portal = files.filter(f => f.upload).length, drive = files.length - portal;
+  return [`Students will no longer see ${files.length === 1 ? 'this file' : 'these files'}.`,
+    drive ? `${plural(drive, 'file')} in Google Drive will be moved to the Drive trash (recoverable there for 30 days).` : '',
+    portal ? `${plural(portal, 'file')} stored only in the portal will be deleted permanently.` : ''].filter(Boolean).join(' ');
+}
+// eachFile runs one request per file, so that one failure does not hide or stop the others.
+async function eachFile(files, verb, done, fn) {
+  if (busy) return;
+  busy = true; $('#bdel').disabled = $('#bedit').disabled = true; $('#lfails').replaceChildren();
+  const failed = [];
+  let ok = 0;
+  for (const f of files) {
+    say('#lmsg', `${verb} ${ok + failed.length + 1} of ${files.length}…`);
+    try { await fn(f); ok++; }
+    catch (x) { if (x.status === 401) break; failed.push({ f, error: x.message }); }
+  }
+  busy = false; $('#bdel').disabled = $('#bedit').disabled = false;
+  dropCatalog();
+  if (section !== 'library') return;
+  selected.clear(); failed.forEach(x => selected.add(x.f.id)); // left selected so they can be retried
+  await loadLibrarySection().catch(e => say('#lmsg', e.message, 'err'));
+  say('#lmsg', `${done} ${plural(ok, 'file')}.` + (failed.length ? ` ${failed.length} failed:` : ''), failed.length ? 'err' : 'ok');
+  $('#lfails').replaceChildren(...failed.map(x => el('li', {}, el('b', {}, x.f.name), ': ' + x.error)));
+}
+async function deleteFiles(files) {
+  const title = files.length === 1 ? `Delete “${files[0].name}”?` : `Delete ${files.length} files?`;
+  if (!await ask(title, deleteWarning(files), files.length === 1 ? 'Delete file' : `Delete ${files.length} files`)) return;
+  if ($('#edit').open) $('#edit').close();
+  await eachFile(files, 'Deleting', 'Deleted', f => call('/api/admin/library/' + encodeURIComponent(f.id), 'DELETE'));
+}
+const chosen = () => libItems.filter(f => selected.has(f.id));
+$('#bdel').onclick = () => deleteFiles(chosen());
+$('#bedit').onclick = () => {
+  $('#bform').reset(); say('#bmsg', '');
+  $('#btitle').textContent = `Edit ${plural(selected.size, 'file')}`;
+  $('#bulk').showModal();
+};
+$('#bform').addEventListener('submit', async e => {
+  e.preventDefault();
+  const set = { class: $('#bcls').value.trim(), subject: $('#bsub').value.trim(), type: $('#btype').value, year: Number($('#byear').value) || 0,
+    difficulty: $('#bdiff').value, author: $('#bauthor').value.trim() };
+  if (!set.class && !set.subject && !set.type && !set.year && set.difficulty === 'keep' && !set.author) return say('#bmsg', 'Fill in at least one field to change.', 'err');
+  if (set.year && (set.year < 1990 || set.year > maxYear)) return say('#bmsg', `The year must be between 1990 and ${maxYear}.`, 'err');
+  const files = chosen();
+  $('#bulk').close();
+  // the server replaces class, subject and type on every save, so unchanged ones are sent back as they are
+  await eachFile(files, 'Updating', 'Updated', f => call('/api/admin/library/' + encodeURIComponent(f.id), 'PUT', {
+    class: set.class || f.class, subject: set.subject || f.subject, type: set.type || f.type,
+    ...(set.year ? { year: set.year } : {}), ...(set.difficulty !== 'keep' ? { difficulty: set.difficulty } : {}), ...(set.author ? { author: set.author } : {})
+  }));
+});
+window.addEventListener('beforeunload', e => { if (busy || uploading) e.preventDefault(); });
+
+/* ----- upload ----- */
+let plan = [], planSeq = 0, planTimer, uploading = false, planStale = false;
+const yearBox = () => { const t = $('#utype').value; $('#uyearbox').hidden = t !== 'papers' && t !== ''; };
+async function loadUpload() {
+  await Promise.all([getTypes(), getCatalog(), call('/api/admin/google').then(renderDest)]);
+  yearBox();
+}
+function renderDest(g) {
+  const d = $('#udest'), toDrive = g.upload_to === 'drive';
+  d.replaceChildren(toDrive ? `☁️ Uploads are saved into your Google Drive folder “${g.folder_name}” as Class › Subject › Type.`
+    : g.connected && !g.can_write ? '⚠️ Uploads are saved in the portal only. Reconnect Google Drive to also save them there. '
+      : g.connected && !g.folder_id ? '⚠️ Uploads are saved in the portal only. Choose your Drive folder to save them into Google Drive. '
+        : 'Uploads are saved in the portal. Connect Google Drive to save them into your Drive folders too. ',
+  toDrive ? '' : el('a', { className: 'link', href: '#drive' }, 'Google Drive settings'));
+  d.className = 'udest ' + (toDrive ? 'ok' : 'warn');
+}
+// preview asks the server where each chosen file will go; fields edited by hand are kept.
+async function preview() {
+  if (uploading || !plan.length) return;
+  const seq = ++planSeq;
+  planStale = true; updateUpload();
+  try {
+    const d = await call('/api/admin/uploads/preview', 'POST', {
+      names: plan.map(p => p.file.name), class: $('#ucls').value, subject: $('#usub').value, type: $('#utype').value, chapter: $('#uchap').value,
+      title: $('#utitle').disabled ? '' : $('#utitle').value, year: $('#uyearbox').hidden ? '' : $('#uyear').value
+    });
+    if (seq !== planSeq) return;
+    d.items.forEach((it, i) => {
+      const p = plan[i];
+      p.chapter = it.chapter; p.yearInName = it.year_in_name;
+      for (const k of ['class', 'subject', 'type']) if (!p.edited.has(k)) p[k] = it[k];
+      if (!p.edited.has('year')) p.year = it.year || (p.type === 'papers' ? it.year_in_name : 0) || '';
+    });
+    planStale = false; say('#umsg', '');
+    renderPlan();
+  } catch (x) { if (seq === planSeq) say('#umsg', x.message, 'err'); }
+  updateUpload();
+}
+function updateUpload() {
+  $('#uplanbox').hidden = !plan.length;
+  $('#ubtn').disabled = uploading || planStale || !plan.length;
+  $('#ubtn').textContent = plan.length > 1 ? `Upload ${plan.length} files` : 'Upload';
+}
+function planRow(p, i) {
+  const input = (k, label, attrs) => {
+    const c = el('input', { value: p[k], ...attrs });
+    c.addEventListener('input', () => { p[k] = c.value.trim(); if (p[k]) p.edited.add(k); else p.edited.delete(k); flag(); });
+    c.addEventListener('change', () => { if (!p[k]) preview(); });
+    return el('label', { className: 'fld' }, el('span', {}, label), c);
+  };
+  const cls = input('class', 'Class', { maxLength: 30, placeholder: 'Auto' }); cls.lastChild.setAttribute('list', 'clsList');
+  const sub = input('subject', 'Subject', { maxLength: 40, placeholder: 'Auto' }); sub.lastChild.setAttribute('list', 'subList');
+  const year = input('year', 'Year', { type: 'number', min: 1990, max: maxYear });
+  const type = el('select', {}, ...typeList.map(t => opt(t.key, t.label)));
+  type.value = p.type;
+  const note = el('p', { className: 'planflag' });
+  const flag = () => {
+    year.hidden = p.type !== 'papers';
+    const bad = [p.class === 'Unsorted' && 'class not recognised', p.subject === 'General' && 'subject not recognised', p.type === 'papers' && !p.year && 'enter the year'].filter(Boolean);
+    note.textContent = bad.length ? '⚠ Please check: ' + bad.join(', ') + '.' : '';
+  };
+  type.addEventListener('change', () => {
+    p.type = type.value; p.edited.add('type');
+    if (p.type === 'papers' && !p.year && p.yearInName) { p.year = p.yearInName; year.lastChild.value = p.year; }
+    flag();
+  });
+  flag();
+  return el('li', {},
+    el('div', { className: 'planhead' }, el('b', {}, p.file.name), el('small', { className: 'muted' }, fmtSize(p.file.size) + (p.chapter ? ' · ' + p.chapter : '')),
+      el('button', { type: 'button', className: 'btn', onclick: () => { if (uploading) return; plan.splice(i, 1); renderPlan(); preview(); updateUpload(); } }, 'Remove')),
+    el('div', { className: 'planfields' }, cls, sub, el('label', { className: 'fld' }, el('span', {}, 'Type'), type), year),
+    note, p.error ? el('p', { className: 'msg err' }, '⚠ Not uploaded: ' + p.error) : null);
+}
+const renderPlan = () => $('#uplan').replaceChildren(...plan.map(planRow));
+$('#ufile').addEventListener('change', () => {
+  const files = [...$('#ufile').files];
+  plan = []; planSeq++; say('#umsg', '');
+  if (files.length > 20) say('#umsg', 'Choose up to 20 files at a time.', 'err');
+  else if (files.some(f => f.size > 25 * 1048576)) say('#umsg', 'Each file must be 25 MB or smaller: ' + files.filter(f => f.size > 25 * 1048576).map(f => f.name).join(', '), 'err');
+  else plan = files.map(file => ({ file, class: '', subject: '', type: '', year: '', chapter: '', edited: new Set() }));
+  $('#utitle').disabled = plan.length > 1;
+  renderPlan(); updateUpload(); preview();
+});
+for (const s of ['#ucls', '#usub', '#utype', '#uchap', '#uyear', '#utitle']) {
+  $(s).addEventListener('input', () => {
+    yearBox();
+    const k = { '#ucls': 'class', '#usub': 'subject', '#utype': 'type', '#uyear': 'year' }[s];
+    if (k) plan.forEach(p => p.edited.delete(k)); // "apply to all" replaces what was set per file
+    if (!plan.length) return;
+    planStale = true; updateUpload(); clearTimeout(planTimer); planTimer = setTimeout(preview, 300);
+  });
+}
+$('#uform').addEventListener('submit', async e => {
+  e.preventDefault();
+  if (uploading || planStale || !plan.length) return;
+  if (plan.some(p => p.type === 'papers' && !p.year)) return say('#umsg', 'Enter the year of each past paper.', 'err');
+  uploading = true; updateUpload();
+  const todo = [...plan], failed = [], filed = [];
+  let where = '';
+  for (const [i, p] of todo.entries()) {
+    say('#umsg', `Uploading ${i + 1} of ${todo.length}: ${p.file.name}…`);
+    const fd = new FormData();
+    fd.append('file', p.file);
+    fd.append('class', p.class); fd.append('subject', p.subject); fd.append('type', p.type); fd.append('year', p.type === 'papers' ? p.year : '');
+    fd.append('chapter', $('#uchap').value); fd.append('title', $('#utitle').disabled ? '' : $('#utitle').value);
+    fd.append('difficulty', $('#udiff').value); fd.append('author', $('#uauthor').value);
+    try { const r = await call('/api/admin/uploads', 'POST', null, fd); where = r.where; filed.push(...r.filed); }
+    catch (x) { if (x.status === 401) { uploading = false; return; } p.error = x.message; failed.push(p); }
+  }
+  uploading = false; plan = failed; dropCatalog();
+  $('#ufile').value = '';
+  if (!failed.length) { $('#utitle').value = ''; $('#uchap').value = ''; $('#utitle').disabled = false; }
+  renderPlan(); updateUpload();
+  const ok = filed.length;
+  say('#umsg', `${plural(ok, 'file')} uploaded` + (ok ? (where === 'drive' ? ' to Google Drive' : ' (saved in the portal)') + ' — filed as: ' + [...new Set(filed)].join('; ') : '') +
+    (failed.length ? `. ${failed.length} failed, see below.` : '.'), failed.length ? 'err' : 'ok');
+  getCatalog().catch(() => {});
 });
 
 /* ----- notices ----- */
 async function loadNotices() {
-  try {
-    const d = await call('/api/admin/notices'); const box = $('#nlist'); box.replaceChildren();
-    if (!d.items.length) box.append(el('p', { style: 'color:var(--mute)' }, 'No notices yet.'));
-    for (const n of d.items) {
-      const expired = n.expires && n.expires < new Date().toISOString();
-      box.append(el('div', { className: 'nrow' + (expired ? ' old' : '') },
-        el('div', { className: 'ntxt' }, el('b', {}, (n.pinned ? '📌 ' : '') + n.title), el('small', {}, ' · ' + n.created.slice(0, 10) + (n.expires ? ' · hides ' + n.expires.slice(0, 10) : '') + (expired ? ' (expired)' : '')), el('p', {}, n.body)),
-        el('button', { className: 'btn', onclick: async () => { await call(`/api/admin/notices/${n.id}/pin`, 'POST', { pinned: !n.pinned }); loadNotices(); } }, n.pinned ? 'Unpin' : 'Pin'),
-        el('button', { className: 'btn', onclick: async () => { if (confirm('Delete this notice?')) { await call('/api/admin/notices/' + n.id, 'DELETE'); loadNotices(); } } }, 'Delete')));
-    }
-  } catch {}
+  const d = await call('/api/admin/notices'); const box = $('#nlist'); box.replaceChildren();
+  if (!d.items.length) box.append(el('p', { className: 'muted' }, 'No notices yet.'));
+  const act = fn => async () => { try { await fn(); await loadNotices(); } catch (x) { say('#nmsg', x.message, 'err'); } };
+  for (const n of d.items) {
+    const expired = n.expires && n.expires < new Date().toISOString();
+    box.append(el('div', { className: 'nrow' + (expired ? ' old' : '') },
+      el('div', { className: 'ntxt' }, el('b', {}, (n.pinned ? '📌 ' : '') + n.title), el('small', {}, ' · ' + n.created.slice(0, 10) + (n.expires ? ' · hides ' + n.expires.slice(0, 10) : '') + (expired ? ' (expired)' : '')), el('p', {}, n.body)),
+      el('button', { type: 'button', className: 'btn', onclick: act(() => call(`/api/admin/notices/${n.id}/pin`, 'POST', { pinned: !n.pinned })) }, n.pinned ? 'Unpin' : 'Pin'),
+      el('button', { type: 'button', className: 'btn', onclick: async () => { if (await ask('Delete this notice?', n.title, 'Delete')) act(() => call('/api/admin/notices/' + n.id, 'DELETE'))(); } }, 'Delete')));
+  }
 }
 $('#nform').addEventListener('submit', async e => {
-  e.preventDefault(); $('#nmsg').className = ''; $('#nmsg').textContent = '';
+  e.preventDefault(); say('#nmsg', '');
   try {
     await call('/api/admin/notices', 'POST', { title: $('#ntitle').value, body: $('#nbody').value, pinned: $('#npin').checked, expires: $('#nexp').value });
-    e.target.reset(); $('#nmsg').className = 'ok'; $('#nmsg').textContent = '✓ Notice posted.'; loadNotices();
-  } catch (x) { $('#nmsg').className = 'err'; $('#nmsg').textContent = '⚠ ' + x.message; }
+    e.target.reset(); say('#nmsg', 'Notice posted.', 'ok'); await loadNotices();
+  } catch (x) { say('#nmsg', x.message, 'err'); }
 });
-
-/* ----- uploads ----- */
-const TYPES = { notes: 'Class Notes', papers: 'Past Papers', revision: 'Revision Summaries', worksheets: 'Worksheets', qbank: 'Question Bank' }; // refilled from /api/types
-const LEVELS = { '': 'Difficulty: not set', easy: 'Easy', medium: 'Medium', hard: 'Hard' };
-const details = f => [f.year || '', f.difficulty ? LEVELS[f.difficulty] : '', f.author ? '✍ ' + f.author : ''].filter(Boolean).map(x => ' · ' + x).join('');
-let typeList = [];
-async function loadTypes() {
-  try {
-    const d = await (await fetch('/api/types')).json();
-    typeList = d.types;
-    for (const k of Object.keys(TYPES)) delete TYPES[k];
-    for (const t of d.types) TYPES[t.key] = t.label;
-    const sel = $('#utype'), keep = sel.value;
-    sel.replaceChildren(el('option', { value: '' }, 'Auto-detect'), ...d.types.map(t => el('option', { value: t.key }, t.label)));
-    sel.value = TYPES[keep] ? keep : '';
-    const box = $('#tlist'); box.replaceChildren();
-    for (const t of d.types) {
-      const inp = el('input', { value: t.label, maxLength: 40, 'aria-label': 'Type name', style: 'flex:1;min-width:0' });
-      const row = el('div', { className: 'arow', style: 'margin:6px 0;gap:8px' }, inp,
-        el('button', { className: 'btn pri', onclick: () => saveType('PUT', '/api/admin/types/' + t.key, { label: inp.value }, `✓ Saved “${inp.value.trim()}”.`) }, 'Save'),
-        t.builtin ? el('small', { style: 'color:var(--mute);min-width:60px' }, 'built-in')
-          : el('button', { className: 'btn', onclick: () => confirm(`Delete “${t.label}”? Its notes move back to Class Notes.`) && saveType('DELETE', '/api/admin/types/' + t.key, null, '✓ Deleted.') }, 'Delete'));
-      box.append(row);
-    }
-  } catch {}
-}
-async function saveType(method, path, body, okMsg) {
-  const m = $('#tmsg'); m.className = ''; m.textContent = 'Saving…';
-  try { await call(path, method, body); m.className = 'ok'; m.textContent = okMsg; await loadTypes(); }
-  catch (x) { m.className = 'err'; m.textContent = '⚠ ' + x.message; }
-}
-$('#tform').addEventListener('submit', async e => {
-  e.preventDefault(); await saveType('POST', '/api/admin/types', { label: $('#tnew').value }, '✓ Type added. Pick it when uploading.');
-  if ($('#tmsg').className === 'ok') $('#tnew').value = '';
-});
-loadTypes();
-const fmtSize = b => b < 1048576 ? Math.max(1, Math.round(b / 1024)) + ' KB' : (b / 1048576).toFixed(1) + ' MB';
-async function loadUploads() {
-  try {
-    const d = await call('/api/admin/uploads'); const box = $('#ulist'); box.replaceChildren();
-    if (!d.items.length) box.append(el('p', { style: 'color:var(--mute)' }, 'Nothing uploaded yet.'));
-    for (const u of d.items) {
-      box.append(el('div', { className: 'nrow' },
-        el('div', { className: 'ntxt' }, el('b', {}, u.name), el('p', {}, `${u.drive ? '☁️ Drive' : '💾 Portal'} · ${u.class} · ${u.subject} · ${TYPES[u.type] || u.type}${details(u)} · ${fmtSize(u.size)} · ${u.modified.slice(0, 10)} · 👁 ${u.views} ⬇ ${u.downloads}`)),
-        el('a', { className: 'btn', href: '/#/read/' + encodeURIComponent(u.id), target: '_blank', rel: 'noopener' }, 'Open'),
-        el('button', { className: 'btn', onclick: async () => {
-          const nn = prompt('New file name:', u.name.replace(/\.pdf$/i, '')); if (nn === null || !nn.trim()) return;
-          try { const r = await call('/api/admin/library/' + u.id, 'PUT', { class: u.class, subject: u.subject, type: u.type, name: nn });
-            $('#umsg').className = 'ok'; $('#umsg').textContent = r.renamed_in_drive ? '✓ Renamed (in Google Drive too).' : '✓ Renamed.'; loadUploads(); }
-          catch (x) { alert(x.message); } } }, '✏️ Rename'),
-        el('button', { className: 'btn', onclick: async () => { if (confirm(`Delete "${u.name}"? Students will no longer see it.` + (u.drive ? ' The file is moved to the Google Drive trash.' : ''))) { await call('/api/admin/uploads/' + u.id, 'DELETE'); loadUploads(); } } }, 'Delete')));
-    }
-  } catch {}
-  loadCatalog();
-}
-let chapters = {};
-function fillChapters() { // chapter suggestions for the chosen class + subject
-  const k = (norm($('#ucls').value) || '') + '|' + (norm($('#usub').value) || '');
-  const list = chapters[k] || [];
-  $('#chList').replaceChildren(...list.map(n => el('option', { value: n })));
-}
-const norm = v => { v = (v || '').trim(); if (/^\d+$/.test(v)) v = 'Class ' + v; return v.replace(/\s+/g, ' ').replace(/^(class)\s*/i, 'Class ').replace(/^Class (\w)/, (m, a) => 'Class ' + a).replace(/(^|\s)([a-z])/g, (m, s, ch) => s + ch.toUpperCase()); };
-$('#ucls').addEventListener('change', fillChapters); $('#usub').addEventListener('input', fillChapters);
-async function loadCatalog() { // classes / subjects that exist or were added here
-  try {
-    const c = await call('/api/admin/catalog');
-    $('#clsList').replaceChildren(...c.classes.map(n => el('option', { value: n })));
-    chapters = c.chapters || {}; fillChapters();
-    const sel = $('#ucls'), keep = sel.value, have = new Set([...sel.options].map(o => o.value));
-    for (const n of c.classes) if (!have.has(n)) sel.append(el('option', {}, n)); // classes added by admins (e.g. Class 11) join the dropdown
-    sel.value = keep;
-    $('#subList').replaceChildren(...c.subjects.map(n => el('option', { value: n })));
-    fetch('/api/explore?limit=1').then(r => r.json()).then(f => $('#authList').replaceChildren(...f.facets.authors.map(x => el('option', { value: x.name }))));
-    const box = $('#cat'); box.replaceChildren();
-    if (!c.classes.length) box.append(el('small', { style: 'color:var(--mute)' }, 'No classes yet. Add one above, or just upload notes and they are filed automatically.'));
-    for (const cl of c.classes) box.append(el('div', { style: 'margin:4px 0' }, el('b', {}, cl + ': '), (c.by_class[cl] || []).join(', ') || el('small', { style: 'color:var(--mute)' }, 'no subjects yet')));
-  } catch {}
-}
-$('#cform').addEventListener('submit', async e => {
-  e.preventDefault();
-  const m = $('#cmsg'); m.className = ''; m.textContent = 'Saving…';
-  try {
-    const r = await call('/api/admin/catalog', 'POST', { class: $('#ccls').value, subject: $('#csub').value, chapter: $('#cchap').value });
-    m.className = 'ok'; m.textContent = `✓ ${r.class}${r.subject ? ' › ' + r.subject : ''}${r.chapter ? ' › ' + r.chapter : ''} added` + (r.drive ? ' (folder created in Google Drive).' : '.');
-    $('#csub').value = ''; $('#cchap').value = ''; loadCatalog();
-  } catch (x) { m.className = 'err'; m.textContent = '⚠ ' + x.message; }
-});
-const syncYear = () => { const t = $('#utype').value; $('#uyearbox').hidden = t !== 'papers' && t !== ''; $('#uyear').required = t === 'papers'; $('#uyear').max = new Date().getFullYear() + 1; };
-$('#utype').addEventListener('change', syncYear); syncYear();
-$('#uform').addEventListener('submit', async e => {
-  e.preventDefault();
-  const files = $('#ufile').files; if (!files.length) return;
-  const fd = new FormData();
-  for (const f of files) fd.append('file', f);
-  fd.append('class', $('#ucls').value); fd.append('subject', $('#usub').value); fd.append('type', $('#utype').value); fd.append('chapter', $('#uchap').value); fd.append('title', $('#utitle').value);
-  fd.append('year', $('#uyearbox').hidden ? '' : $('#uyear').value); fd.append('difficulty', $('#udiff').value); fd.append('author', $('#uauthor').value);
-  $('#ubtn').disabled = true; $('#umsg').className = ''; $('#umsg').textContent = 'Uploading…';
-  try {
-    const r = await call('/api/admin/uploads', 'POST', null, fd);
-    $('#umsg').className = 'ok';
-    $('#umsg').textContent = `✓ ${r.count} file${r.count === 1 ? '' : 's'} uploaded` + (r.where === 'drive' ? ' to Google Drive' : ' (saved in the portal)') + (r.filed && r.filed.length ? ' — filed as: ' + [...new Set(r.filed)].join('; ') : '') + '.';
-    $('#ufile').value = ''; $('#utitle').value = ''; $('#uchap').value = ''; loadUploads();
-  } catch (x) { $('#umsg').className = 'err'; $('#umsg').textContent = '⚠ ' + x.message; }
-  $('#ubtn').disabled = false;
-});
-
-/* ----- library: assign class / subject / type ----- */
-let loff = 0, ltimer;
-async function loadLibrary(reset) {
-  if (reset) { loff = 0; $('#llist').replaceChildren(); }
-  try {
-    const d = await call(`/api/admin/library?offset=${loff}&q=${encodeURIComponent($('#lq').value)}&filter=${$('#lf').value}`);
-    $('#lcount').textContent = `${d.total} file${d.total === 1 ? '' : 's'}`;
-    for (const f of d.items) $('#llist').append(libRow(f));
-    loff += d.items.length; $('#lmore').hidden = loff >= d.total;
-    if (!d.items.length && reset) $('#llist').append(el('p', { style: 'color:var(--mute)' }, 'No files found.'));
-  } catch {}
-}
-function libRow(f) {
-  const nm = el('input', { value: f.name.replace(/\.pdf$/i, ''), maxLength: 120, 'aria-label': 'File name', style: 'width:100%;font-weight:700' });
-  const cls = el('input', { value: f.class, placeholder: 'Class e.g. 10', maxLength: 30, style: 'width:100%' });
-  cls.setAttribute('list', 'clsList');
-  const sub = el('input', { value: f.subject, placeholder: 'Subject', maxLength: 40, style: 'width:100%' });
-  sub.setAttribute('list', 'subList');
-  const typ = el('select', { style: 'width:100%' }, ...Object.entries(TYPES).map(([v, l]) => el('option', { value: v, selected: v === f.type }, l)));
-  const yr = el('input', { type: 'number', min: 1990, max: new Date().getFullYear() + 1, value: f.year || '', placeholder: 'Year', 'aria-label': 'Year of the paper', style: 'width:100%' });
-  const diff = el('select', { 'aria-label': 'Difficulty', style: 'width:100%' }, ...Object.entries(LEVELS).map(([v, l]) => el('option', { value: v, selected: v === f.difficulty }, l)));
-  const auth = el('input', { value: f.author, placeholder: 'Author', maxLength: 80, 'aria-label': 'Author', style: 'width:100%' });
-  auth.setAttribute('list', 'authList');
-  const showYear = () => { yr.hidden = typ.value !== 'papers'; };
-  typ.addEventListener('change', showYear); showYear();
-  const msg = el('small', { style: 'color:var(--mute)' }, f.manual ? '✎ set by you' : f.upload ? 'uploaded' : (f.class && f.subject ? 'auto-detected' : '⚠ needs class / subject'));
-  const save = el('button', { className: 'btn pri', onclick: async () => {
-    save.disabled = true;
-    try { const r = await call('/api/admin/library/' + f.id, 'PUT', { class: cls.value, subject: sub.value, type: typ.value, name: nm.value,
-      difficulty: diff.value, author: auth.value, ...(typ.value === 'papers' ? { year: Number(yr.value) || 0 } : {}) });
-      msg.textContent = r.renamed_in_drive ? '✓ saved · renamed in Google Drive too' : '✓ saved'; msg.className = 'ok'; msg.style.color = ''; }
-    catch (x) { msg.textContent = '⚠ ' + x.message; msg.className = 'err'; msg.style.color = ''; }
-    save.disabled = false;
-  } }, 'Save');
-  return el('div', { className: 'librow' }, el('div', { className: 'ntxt' }, nm, msg),
-    el('div', { className: 'lfields' }, cls, sub, typ, save),
-    el('div', { className: 'lfields lextra' }, diff, auth, yr));
-}
-$('#lq').addEventListener('input', () => { clearTimeout(ltimer); ltimer = setTimeout(() => loadLibrary(true), 300); });
-$('#lf').onchange = () => loadLibrary(true);
-$('#lmore').onclick = () => loadLibrary(false);
-document.querySelector('[data-tab=library]').addEventListener('click', () => loadLibrary(true));
 
 /* ----- students ----- */
+let students = [];
 async function loadStudents() {
-  try {
-    const d = await call('/api/admin/students'); const tb = $('#studs'); tb.replaceChildren();
-    if (!d.items.length) tb.append(el('tr', {}, el('td', { colSpan: 6, style: 'color:var(--mute)' }, 'No students have signed up yet.')));
-    for (const u of d.items) {
-      tb.append(el('tr', {}, el('td', {}, u.name), el('td', {}, u.username), el('td', {}, u.class || '–'), el('td', {}, String(u.completed)),
-        el('td', {}, (u.last_seen || '–').replace('T', ' ').replace('Z', '')),
-        el('td', {},
-          el('button', { className: 'btn', onclick: async () => { if (!confirm(`Reset password for ${u.name}?`)) return; const r = await call(`/api/admin/students/${u.id}/reset`, 'POST'); $('#smsg').className = 'ok'; $('#smsg').textContent = `✓ New password for ${u.username}: ${r.password}  (share it with the student privately)`; } }, 'Reset password'), ' ',
-          el('button', { className: 'btn', onclick: async () => { if (confirm(`Delete ${u.name} and their progress?`)) { await call('/api/admin/students/' + u.id, 'DELETE'); loadStudents(); } } }, 'Delete'))));
-    }
-  } catch {}
+  students = (await call('/api/admin/students')).items;
+  renderStudents();
 }
+function renderStudents() {
+  const q = $('#sq').value.trim().toLowerCase();
+  const list = students.filter(u => !q || [u.name, u.username, u.class].some(v => (v || '').toLowerCase().includes(q)));
+  $('#scount').textContent = q ? `${list.length} of ${plural(students.length, 'student')}` : plural(students.length, 'student');
+  $('#studs').replaceChildren(...list.map(u => el('tr', {},
+    el('td', { className: 'nm' }, u.name), cell('Username', u.username), cell('Class', u.class || '–'), cell('Read', String(u.completed)), cell('Last seen', when(u.last_seen) || '–'),
+    el('td', { className: 'acts' },
+      el('button', { type: 'button', className: 'btn', onclick: async () => {
+        if (!await ask(`Reset password for ${u.name}?`, 'They are signed out and the old password stops working.', 'Reset password')) return;
+        try { const r = await call(`/api/admin/students/${u.id}/reset`, 'POST'); say('#smsg', `New password for ${u.username}: ${r.password}  (share it with the student privately)`, 'ok'); $('#smsg').scrollIntoView({ block: 'nearest' }); }
+        catch (x) { say('#smsg', x.message, 'err'); }
+      } }, 'Reset password'), ' ',
+      el('button', { type: 'button', className: 'btn', onclick: async () => {
+        if (!await ask(`Delete ${u.name}?`, 'The account and its reading progress are removed permanently.', 'Delete student')) return;
+        try { await call('/api/admin/students/' + u.id, 'DELETE'); await loadStudents(); } catch (x) { say('#smsg', x.message, 'err'); }
+      } }, 'Delete')))));
+  if (!list.length) $('#studs').append(el('tr', {}, el('td', { colSpan: 6, className: 'muted' }, students.length ? 'No student matches that search.' : 'No students have signed up yet.')));
+}
+$('#sq').addEventListener('input', renderStudents);
+
+/* ----- classes and note types ----- */
+async function loadTypesSection() {
+  await Promise.all([getCatalog(), getTypes().then(renderTypes)]);
+}
+function renderTypes() {
+  $('#tlist').replaceChildren(...typeList.map(t => {
+    const inp = el('input', { value: t.label, maxLength: 40 });
+    inp.setAttribute('aria-label', 'Name of type ' + t.label);
+    return el('div', { className: 'typerow' }, inp,
+      el('button', { type: 'button', className: 'btn pri', onclick: () => saveType('PUT', '/api/admin/types/' + t.key, { label: inp.value }, `Saved “${inp.value.trim()}”.`) }, 'Save'),
+      t.builtin ? el('small', { className: 'muted' }, 'built-in')
+        : el('button', { type: 'button', className: 'btn', onclick: async () => {
+          if (await ask(`Delete “${t.label}”?`, 'Its notes move back to Class Notes.', 'Delete type')) saveType('DELETE', '/api/admin/types/' + t.key, null, 'Deleted.');
+        } }, 'Delete'));
+  }));
+}
+async function saveType(method, path, body, okMsg) {
+  say('#tmsg', 'Saving…');
+  try { await call(path, method, body); await getTypes(true); renderTypes(); say('#tmsg', okMsg, 'ok'); return true; }
+  catch (x) { say('#tmsg', x.message, 'err'); return false; }
+}
+$('#tform').addEventListener('submit', async e => {
+  e.preventDefault();
+  if (await saveType('POST', '/api/admin/types', { label: $('#tnew').value }, 'Type added. Pick it when uploading.')) $('#tnew').value = '';
+});
+$('#cform').addEventListener('submit', async e => {
+  e.preventDefault(); say('#cmsg', 'Saving…');
+  try {
+    const r = await call('/api/admin/catalog', 'POST', { class: $('#ccls').value, subject: $('#csub').value, chapter: $('#cchap').value });
+    $('#csub').value = ''; $('#cchap').value = ''; dropCatalog(); await getCatalog();
+    say('#cmsg', `${r.class}${r.subject ? ' › ' + r.subject : ''}${r.chapter ? ' › ' + r.chapter : ''} added` + (r.drive ? ' (folder created in Google Drive).' : '.'), 'ok');
+  } catch (x) { say('#cmsg', x.message, 'err'); dropCatalog(); getCatalog().catch(() => {}); }
+});
 
 /* ----- API tokens ----- */
 async function loadTokens() {
-  try {
-    const d = await call('/api/admin/tokens'); const tb = $('#toks'); tb.replaceChildren();
-    if (!d.items.length) tb.append(el('tr', {}, el('td', { colSpan: 7, style: 'color:var(--mute)' }, 'No tokens yet.')));
-    for (const t of d.items) {
-      const expired = t.expires && t.expires < new Date().toISOString();
-      tb.append(el('tr', {}, el('td', {}, t.name), el('td', {}, t.prefix + '…'), el('td', {}, t.scope === 'write' ? 'Read & write' : 'Read only'),
-        el('td', {}, t.created_by + ' · ' + t.created.slice(0, 10)), el('td', {}, (t.last_used || 'never').replace('T', ' ').replace('Z', '')),
-        el('td', { className: expired ? 'err' : '' }, t.expires ? t.expires.slice(0, 10) + (expired ? ' (expired)' : '') : 'never'),
-        el('td', {}, el('button', { className: 'btn', onclick: async () => {
-          if (!confirm(`Revoke "${t.name}"? The app using it stops working immediately.`)) return;
-          try { await call('/api/admin/tokens/' + t.id, 'DELETE'); $('#toknew').hidden = true; $('#tokval').value = ''; loadTokens(); } catch (x) { alert(x.message); }
-        } }, 'Revoke'))));
-    }
-  } catch {}
+  const d = await call('/api/admin/tokens'); const tb = $('#toks'); tb.replaceChildren();
+  if (!d.items.length) tb.append(el('tr', {}, el('td', { colSpan: 7, className: 'muted' }, 'No tokens yet.')));
+  for (const t of d.items) {
+    const expired = t.expires && t.expires < new Date().toISOString();
+    tb.append(el('tr', {}, el('td', {}, t.name), el('td', {}, t.prefix + '…'), el('td', {}, t.scope === 'write' ? 'Read & write' : 'Read only'),
+      el('td', {}, t.created_by + ' · ' + t.created.slice(0, 10)), el('td', {}, when(t.last_used) || 'never'),
+      el('td', { className: expired ? 'err' : '' }, t.expires ? t.expires.slice(0, 10) + (expired ? ' (expired)' : '') : 'never'),
+      el('td', {}, el('button', { type: 'button', className: 'btn', onclick: async () => {
+        if (!await ask(`Revoke “${t.name}”?`, 'The app using it stops working immediately.', 'Revoke')) return;
+        try { await call('/api/admin/tokens/' + t.id, 'DELETE'); $('#toknew').hidden = true; $('#tokval').value = ''; await loadTokens(); } catch (x) { say('#tokmsg', x.message, 'err'); }
+      } }, 'Revoke'))));
+  }
 }
 $('#tokform').addEventListener('submit', async e => {
-  e.preventDefault(); $('#tokmsg').className = ''; $('#tokmsg').textContent = '';
+  e.preventDefault(); say('#tokmsg', '');
   try {
     const r = await call('/api/admin/tokens', 'POST', { name: $('#tokname').value, scope: $('#tokscope').value, days: Number($('#tokdays').value) });
-    e.target.reset(); $('#tokval').value = r.token; $('#toknew').hidden = false; $('#tokval').select(); loadTokens();
-  } catch (x) { $('#tokmsg').className = 'err'; $('#tokmsg').textContent = '⚠ ' + x.message; }
+    e.target.reset(); $('#tokval').value = r.token; $('#toknew').hidden = false; $('#tokval').select(); await loadTokens();
+  } catch (x) { say('#tokmsg', x.message, 'err'); }
 });
 $('#tokcopy').onclick = async () => {
   $('#tokval').select();
   try { await navigator.clipboard.writeText($('#tokval').value); $('#tokcopy').textContent = 'Copied ✓'; } catch { $('#tokcopy').textContent = 'Press Ctrl/⌘+C'; }
   setTimeout(() => { $('#tokcopy').textContent = 'Copy'; }, 2000);
 };
-document.querySelector('[data-tab=api]').addEventListener('click', loadTokens);
-
-/* ----- sync ----- */
-$('#sync').onclick = async () => {
-  $('#msg').className = ''; $('#msg').textContent = '';
-  try { await call('/api/admin/sync', 'POST'); $('#msg').className = 'ok'; $('#msg').textContent = '✓ Sync started.'; } catch (e) { $('#msg').className = 'err'; $('#msg').textContent = '⚠ ' + e.message; }
-  refresh();
-};
 
 /* ----- teacher accounts (token only) ----- */
 async function loadStaff() {
-  try {
-    const d = await call('/api/admin/staff'); const tb = $('#stafflist'); tb.replaceChildren();
-    if (!d.items.length) tb.append(el('tr', {}, el('td', { colSpan: 5, style: 'color:var(--mute)' }, 'No teacher accounts yet.')));
-    for (const u of d.items) {
-      tb.append(el('tr', {}, el('td', {}, u.name), el('td', {}, u.username), el('td', {}, u.phone || '–'), el('td', {}, u.email || '–'),
-        el('td', {}, el('button', { className: 'btn', onclick: async () => { if (confirm(`Remove ${u.name}'s admin account?`)) { await call('/api/admin/staff/' + u.id, 'DELETE'); loadStaff(); } } }, 'Remove'))));
-    }
-  } catch {}
+  const d = await call('/api/admin/staff'); const tb = $('#stafflist'); tb.replaceChildren();
+  if (!d.items.length) tb.append(el('tr', {}, el('td', { colSpan: 5, className: 'muted' }, 'No teacher accounts yet.')));
+  for (const u of d.items) {
+    tb.append(el('tr', {}, el('td', {}, u.name), el('td', {}, u.username), el('td', {}, u.phone || '–'), el('td', {}, u.email || '–'),
+      el('td', {}, el('button', { type: 'button', className: 'btn', onclick: async () => {
+        if (!await ask(`Remove ${u.name}'s admin account?`, 'They can no longer sign in here.', 'Remove')) return;
+        try { await call('/api/admin/staff/' + u.id, 'DELETE'); await loadStaff(); } catch (x) { say('#stmsg', x.message, 'err'); }
+      } }, 'Remove'))));
+  }
 }
 $('#sform').addEventListener('submit', async e => {
-  e.preventDefault(); $('#stmsg').className = ''; $('#stmsg').textContent = '';
+  e.preventDefault(); say('#stmsg', '');
   try {
     await call('/api/admin/staff', 'POST', { name: $('#sname').value, username: $('#suser').value, phone: $('#sphone').value, email: $('#semail').value, password: $('#spw').value });
-    e.target.reset(); $('#stmsg').className = 'ok'; $('#stmsg').textContent = '✓ Account created.'; loadStaff();
-  } catch (x) { $('#stmsg').className = 'err'; $('#stmsg').textContent = '⚠ ' + x.message; }
+    e.target.reset(); say('#stmsg', 'Account created.', 'ok'); await loadStaff();
+  } catch (x) { say('#stmsg', x.message, 'err'); }
 });
 
-
-/* ----- Google Drive (sign in with Gmail) ----- */
+/* ----- Google Drive: connection and sync ----- */
 let gstack = [];
-const gmsg = (t, ok) => {
-  const m = $('#gmsg');
-  m.textContent = t ? (ok ? (t.startsWith('✓') ? t : '✓ ' + t) : (t.startsWith('⚠') ? t : '⚠ ' + t)) : '';
-  m.className = t ? (ok ? 'ok' : 'err') : '';
-  m.style.color = '';
-};
-async function loadGoogle() {
-  try {
-    const g = await call('/api/admin/google');
-    $('#gredir').textContent = g.redirect_uri;
-    $('#gsetup').hidden = g.configured;
-    $('#gform').hidden = !g.configured || g.connected;
-    $('#gconn').hidden = !g.connected;
-    $('#udest').textContent = g.upload_to === 'drive' ? `☁️ Uploads are saved into your Google Drive folder “${g.folder_name}” as Class › Subject › Type.` : (g.connected && !g.can_write ? '⚠️ Uploads are saved in the portal only. In the Drive sync tab, press Reconnect to also save them into Google Drive.' : g.connected && !g.folder_id ? '⚠️ Uploads are saved in the portal only. Choose your Drive folder in the Drive sync tab to save them into Google Drive.' : 'Uploads are saved in the portal. Connect Google Drive (Drive sync tab) to save them into your Drive folders too.');
-    $('#udest').className = 'udest ' + (g.upload_to === 'drive' ? 'ok' : 'warn');
-    $('#gwarn').hidden = !(g.connected && !g.can_write);
-    if (g.connected) {
-      $('#gemail').textContent = g.email;
-      $('#gfoldline').textContent = g.folder_name ? ` · syncing folder “${g.folder_name}”` : ' · now choose the folder to sync';
-      if (!g.folder_name && $('#gpicker').hidden) openPicker();
-    }
-  } catch {}
+const gmsg = (t, ok) => say('#gmsg', t, ok ? 'ok' : 'err');
+async function loadDrive() { await Promise.all([loadGoogle(), loadSync()]); }
+async function loadSync() {
+  const d = await call('/api/admin/status');
+  $('#info').textContent = `${plural(d.files, 'document')} · automatic sync every ${d.interval_minutes} minutes` +
+    (d.demo ? ' · DEMO MODE (sample data)' : '') + (d.drive_configured ? '' : ' · Google Drive is NOT configured yet (see README)');
+  $('#sync').disabled = d.syncing; $('#sync').textContent = d.syncing ? '⏳ Syncing…' : '🔄 Sync now';
+  $('#hist').replaceChildren(...d.history.map(l => el('tr', {}, ...[when(l.started), l.trigger, l.status, l.message]
+    .map(v => el('td', { textContent: v, className: v === 'ok' ? 'ok' : v === 'error' ? 'err' : '' })))));
+  if (d.syncing) watchSync();
 }
-function gmark() { return gstack.map(x => x.name).join(' › '); }
+async function loadGoogle() {
+  const g = await call('/api/admin/google');
+  $('#gredir').textContent = g.redirect_uri;
+  $('#gsetup').hidden = g.configured;
+  $('#gform').hidden = !g.configured || g.connected;
+  $('#gconn').hidden = !g.connected;
+  $('#gwarn').hidden = !(g.connected && !g.can_write);
+  if (g.connected) {
+    $('#gemail').textContent = g.email;
+    $('#gfoldline').textContent = g.folder_name ? ` · syncing folder “${g.folder_name}”` : ' · now choose the folder to sync';
+    if (!g.folder_name && $('#gpicker').hidden) openPicker();
+  } else $('#gpicker').hidden = true;
+}
+$('#sync').onclick = async () => {
+  say('#msg', '');
+  try { await call('/api/admin/sync', 'POST'); say('#msg', 'Sync started.', 'ok'); } catch (e) { say('#msg', e.message, 'err'); }
+  loadSync().catch(() => {});
+};
 async function gload(parent) {
-  $('#glist').replaceChildren(el('p', { style: 'color:var(--mute)' }, 'Loading…'));
+  $('#glist').replaceChildren(el('p', { className: 'muted' }, 'Loading…'));
   try {
     const d = await call('/api/admin/google/folders?parent=' + encodeURIComponent(parent));
-    $('#gcrumb').replaceChildren();
     const cur = gstack[gstack.length - 1];
-    $('#gcrumb').append(el('span', {}, '📁 ' + gmark() + ' '),
-      gstack.length > 1 ? el('button', { className: 'btn', onclick: () => { gstack.pop(); gload(gstack[gstack.length - 1].id); } }, '← Back') : '', ' ',
-      cur.id !== 'root' && cur.id !== 'shared' ? el('button', { className: 'btn pri', onclick: () => gchoose(cur.id) }, 'Use this folder') : '');
+    $('#gcrumb').replaceChildren(el('span', {}, '📁 ' + gstack.map(x => x.name).join(' › ') + ' '),
+      gstack.length > 1 ? el('button', { type: 'button', className: 'btn', onclick: () => { gstack.pop(); gload(gstack[gstack.length - 1].id); } }, '← Back') : '', ' ',
+      cur.id !== 'root' && cur.id !== 'shared' ? el('button', { type: 'button', className: 'btn pri', onclick: () => gchoose(cur.id) }, 'Use this folder') : '');
     const box = $('#glist'); box.replaceChildren();
-    if (!d.items.length) box.append(el('p', { style: 'color:var(--mute)' }, 'No folders here.'));
+    if (!d.items.length) box.append(el('p', { className: 'muted' }, 'No folders here.'));
     for (const f of d.items) {
       box.append(el('div', { className: 'nrow' }, el('div', { className: 'ntxt' }, el('b', {}, '📁 ' + f.name)),
-        el('button', { className: 'btn', onclick: () => { gstack.push({ id: f.id, name: f.name }); gload(f.id); } }, 'Open'),
-        el('button', { className: 'btn pri', onclick: () => gchoose(f.id) }, 'Use')));
+        el('button', { type: 'button', className: 'btn', onclick: () => { gstack.push({ id: f.id, name: f.name }); gload(f.id); } }, 'Open'),
+        el('button', { type: 'button', className: 'btn pri', onclick: () => gchoose(f.id) }, 'Use')));
     }
-  } catch (x) { $('#glist').replaceChildren(el('p', { className: 'err' }, '⚠ ' + x.message)); }
+  } catch (x) { $('#glist').replaceChildren(el('p', { className: 'msg err' }, '⚠ ' + x.message)); }
 }
 function openPicker(root) {
   $('#gpicker').hidden = false;
@@ -397,19 +721,19 @@ async function gchoose(id) {
   gmsg('Checking the folder…', true);
   try {
     const r = await call('/api/admin/google/folder', 'POST', { folder: id });
-    gmsg(`✓ Now syncing “${r.folder_name}”. The first sync has started.`, true);
-    $('#gpicker').hidden = true; loadGoogle(); setTimeout(refresh, 1500);
+    gmsg(`Now syncing “${r.folder_name}”. The first sync has started.`, true);
+    $('#gpicker').hidden = true; dropCatalog(); await loadDrive();
   } catch (x) { gmsg(x.message, false); }
 }
 $('#gcred').addEventListener('submit', async e => {
   e.preventDefault(); gmsg('');
-  try { await call('/api/admin/google/credentials', 'POST', { client_id: $('#gcid').value, client_secret: $('#gcsec').value }); $('#gcsec').value = ''; gmsg('Saved. Now enter your Gmail below and connect.', true); loadGoogle(); }
+  try { await call('/api/admin/google/credentials', 'POST', { client_id: $('#gcid').value, client_secret: $('#gcsec').value }); $('#gcsec').value = ''; gmsg('Saved. Now enter your Gmail below and connect.', true); await loadGoogle(); }
   catch (x) { gmsg(x.message, false); }
 });
 $('#gchange').onclick = async e => {
   e.preventDefault();
-  if (!confirm('Remove the saved Google Client ID and secret?')) return;
-  await call('/api/admin/google/credentials', 'DELETE'); gmsg(''); loadGoogle();
+  if (!await ask('Use a different Client ID?', 'The saved Google Client ID and secret are removed.', 'Remove')) return;
+  try { await call('/api/admin/google/credentials', 'DELETE'); gmsg(''); await loadGoogle(); } catch (x) { gmsg(x.message, false); }
 };
 $('#gform').addEventListener('submit', async e => {
   e.preventDefault(); gmsg('');
@@ -421,16 +745,16 @@ $('#greconnect').onclick = async () => { try { const g = await call('/api/admin/
 $('#gpicker').addEventListener('click', e => { const b = e.target.closest('[data-root]'); if (b) openPicker(b.dataset.root); });
 $('#glink').addEventListener('submit', e => { e.preventDefault(); gchoose($('#gurl').value); });
 $('#gdisc').onclick = async () => {
-  if (!confirm('Disconnect this Google account? The library keeps its current files until the next sync.')) return;
-  await call('/api/admin/google/disconnect', 'POST'); gmsg('Disconnected.', true); $('#gpicker').hidden = true; loadGoogle(); refresh();
+  if (!await ask('Disconnect this Google account?', 'The library keeps its current files until the next sync.', 'Disconnect')) return;
+  try { await call('/api/admin/google/disconnect', 'POST'); gmsg('Disconnected.', true); $('#gpicker').hidden = true; await loadDrive(); } catch (x) { gmsg(x.message, false); }
 };
 function googleReturn() { // back from Google: #google-ok=… or #google-error=…
   const m = location.hash.match(/^#google-(ok|error)=(.*)$/); if (!m) return false;
-  history.replaceState(null, '', '/admin');
-  document.querySelector('[data-tab=sync]').click();
+  history.replaceState(null, '', '/admin#drive');
+  show();
   let t = m[2]; try { t = decodeURIComponent(t.replace(/\+/g, ' ')); } catch {}
-  setTimeout(() => gmsg(t, m[1] === 'ok'), 300);
+  gmsg(t, m[1] === 'ok');
   return true;
 }
 
-start().then(() => { if (!$('#dash').hidden) { googleReturn(); } });
+start();

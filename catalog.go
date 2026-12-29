@@ -77,7 +77,26 @@ func (a *App) adminCatalog(w http.ResponseWriter, r *http.Request) {
 			sort.Slice(v, func(i, j int) bool { return naturalLess(v[i], v[j]) })
 		}
 	}
-	writeJSON(w, 200, map[string]any{"classes": keys(classes), "subjects": keys(subjects), "by_class": by, "standard": stdSubjects, "chapters": chapters})
+	authors, years := []string{}, []int{} // for the library filters and the author suggestions
+	if rows, err := a.db.Query(`SELECT DISTINCT author FROM file_meta WHERE author<>'' AND file_id IN (SELECT id FROM nodes) ORDER BY author COLLATE NOCASE`); err == nil {
+		for rows.Next() {
+			var s string
+			if rows.Scan(&s) == nil {
+				authors = append(authors, s)
+			}
+		}
+		rows.Close()
+	}
+	if rows, err := a.db.Query(`SELECT DISTINCT year FROM file_meta WHERE year>0 AND file_id IN (SELECT id FROM nodes) ORDER BY year DESC`); err == nil {
+		for rows.Next() {
+			var y int
+			if rows.Scan(&y) == nil {
+				years = append(years, y)
+			}
+		}
+		rows.Close()
+	}
+	writeJSON(w, 200, map[string]any{"authors": authors, "years": years, "classes": keys(classes), "subjects": keys(subjects), "by_class": by, "standard": stdSubjects, "chapters": chapters})
 }
 
 // adminCatalogAdd adds a class, or a subject under a class (any signed-in admin may).

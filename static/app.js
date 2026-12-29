@@ -19,6 +19,11 @@ async function api(url, opts) {
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
   return r.status === 204 ? null : r.json();
 }
+// Boot requests are started before sign-in and types are known; the first render picks them up
+// here instead of asking again. Anything left over is dropped so later pages get fresh data.
+const early = new Map();
+function prefetch(url) { const p = api(url); p.catch(() => {}); early.set(url, p); return p; }
+function get(url) { const p = early.get(url); early.delete(url); return p || api(url); }
 
 const LABELS = { notes: 'Class Notes', papers: 'Past Papers', revision: 'Revision Summaries', worksheets: 'Worksheets', qbank: 'Question Bank' };
 const LEVELS = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
@@ -313,14 +318,14 @@ function sortItems(list) {
 const DATE_LABELS = { week: 'Last 7 days', month: 'Last 30 days', '3months': 'Last 3 months', year: 'Last year' };
 const SORT_LABELS = [['new', 'Newest first'], ['popular', 'Most popular'], ['name', 'Name A–Z']];
 const FKEYS = ['q', 'class', 'subject', 'type', 'year', 'difficulty', 'author', 'date', 'sort'];
-let curF = {}, homeCache = null;
+let curF = {}, filtersOpen = false;
 
-function readFilters(hash) {
+function readFilters(hash, anyType) { // anyType: before custom types are known
   const qi = hash.indexOf('?');
   const sp = new URLSearchParams(qi < 0 ? '' : hash.slice(qi + 1));
   const f = {};
   for (const k of FKEYS) f[k] = (sp.get(k) || '').slice(0, 100);
-  if (!LABELS[f.type]) f.type = '';
+  if (!anyType && !LABELS[f.type]) f.type = '';
   if (!DATE_LABELS[f.date]) f.date = '';
   if (!/^\d{4}$/.test(f.year)) f.year = '';
   if (!LEVELS[f.difficulty]) f.difficulty = '';
@@ -411,7 +416,7 @@ function progressCard(total) {
 }
 
 /* ---------- notice board ---------- */
-const fetchNotices = () => api('/api/notices').then(d => d.items || []).catch(() => []);
+const fetchNotices = () => get('/api/notices').then(d => d.items || []).catch(() => []);
 function noticeCard(n) {
   return h('article', { class: 'notice' + (n.pinned ? ' pin' : '') },
     h('div', { class: 'nh' }, n.pinned ? h('span', { class: 'tag' }, '📌 Pinned') : null, h('b', null, n.title), h('time', null, fmtDate(n.created))),
@@ -427,12 +432,15 @@ async function pageNotices(rid) {
 }
 function setNoticeCount(n) { document.querySelectorAll('[data-count="notices"]').forEach(e => { e.textContent = n || ''; }); }
 
-async function pageLibrary(f, rid) {
-  curF = f;
+function exploreURL(f) {
   const params = new URLSearchParams({ limit: hasFilters(f) ? 24 : 1 });
   for (const k of FKEYS) if (f[k]) params.set(k, f[k]);
+  return '/api/explore?' + params;
+}
+async function pageLibrary(f, rid) {
+  curF = f;
   const dashboard = !hasFilters(f);
-  const [d, home, notices] = await Promise.all([api('/api/explore?' + params), dashboard ? api('/api/home') : null, dashboard ? fetchNotices() : null]);
+  const [d, home, notices] = await Promise.all([get(exploreURL(f)), dashboard ? get('/api/home') : null, dashboard ? fetchNotices() : null]);
   if (rid !== renderId) return;
   const fc = d.facets;
   const types = fc.types.map(t => ({ value: t.name, label: LABELS[t.name], count: t.count }));
@@ -452,7 +460,14 @@ async function pageLibrary(f, rid) {
   out.push(h('div', { class: 'page-head' },
     h('h1', null, dashboard ? greeting() : parts.join(' · ') || 'Results'),
     h('p', null, dashboard ? 'Pick a class, subject or type to find your notes.' : `${d.total} ${d.total === 1 ? 'document' : 'documents'} found`)));
-  out.push(h('div', { class: 'blocks' },
+  const active = ['class', 'subject', 'type', 'date', 'year', 'difficulty', 'author'].filter(k => f[k]).length;
+  // phones only (see style.css): the dropdowns stay folded away until this is pressed
+  const toggle = h('button', { class: 'btn ftoggle', type: 'button', 'aria-expanded': String(filtersOpen), 'aria-controls': 'filterBlocks filterBar',
+    'aria-label': active ? `Filters, ${active} active` : 'Filters', onclick: () => {
+      filtersOpen = !filtersOpen; toggle.setAttribute('aria-expanded', String(filtersOpen)); closeDropdowns();
+    } }, h('span', { 'aria-hidden': 'true' }, '⚙'), 'Filters', active ? h('em', null, active) : null);
+  out.push(toggle);
+  out.push(h('div', { class: 'blocks', id: 'filterBlocks' },
     dropdown({ key: 'class', label: 'Class', icon: '🎒', color: 'purple', allLabel: 'All classes', options: classes, value: f.class }),
     dropdown({ key: 'subject', label: 'Subject', icon: '🧪', color: 'yellow', allLabel: 'All subjects', options: subjects, value: f.subject }),
     dropdown({ key: 'type', label: 'Type', icon: '📚', color: 'blue', allLabel: 'All types', options: types, value: f.type })));
@@ -461,7 +476,7 @@ async function pageLibrary(f, rid) {
   const sortSel = h('select', { 'aria-label': 'Sort', onchange: e => setFilters({ sort: e.target.value }) },
     SORT_LABELS.map(([v, l]) => h('option', { value: v, selected: f.sort === v }, l)));
   const vb = (v, label, t) => h('button', { class: S.view === v ? 'on' : '', title: t, 'aria-label': t, onclick: () => { S.view = v; localStorage.setItem('gcm_view', v); route(true); } }, label);
-  out.push(h('div', { class: 'bar' },
+  out.push(h('div', { class: 'bar' + (dashboard ? ' only-dd' : ''), id: 'filterBar' },
     h('div', { class: 'chips' },
       dropdown({ key: 'date', label: '📅 Date added', allLabel: 'Date added', options: dates, value: f.date, pill: true }),
       extra('year', '🗓️ Year', 'All years', years),
@@ -491,7 +506,7 @@ async function pageLibrary(f, rid) {
     out.push(holder);
   }
   app.replaceChildren(...out.flat().filter(Boolean));
-  document.title = 'UPNOTES · GCM Convent School';
+  if (!R) document.title = 'UPNOTES · GCM Convent School'; // the reader may already be open on top
   announce(dashboard ? 'Dashboard' : `${d.total} ${d.total === 1 ? 'document' : 'documents'} found`);
 }
 function appendMore(holder, d, f) {
@@ -543,14 +558,13 @@ async function route(force) {
   }
   const rm = hash.match(/^#\/read\/([\w-]+)/);
   if (rm) {
-    if (!app.firstChild) {
-      try { const i = await api('/api/files/' + encodeURIComponent(rm[1])); lastBase = '#/'; await renderBase(lastBase); }
-      catch { lastBase = '#/'; await renderBase('#/'); }
-      if ((location.hash || '#/') !== hash) return;
-    }
-    return openReader(rm[1]);
+    let behind;
+    if (!app.firstChild) { lastBase = '#/'; behind = renderBase(lastBase); } // drawn while the document loads
+    openReader(rm[1]);
+    return behind;
   }
   const refresh = progressDirty;
+  progressDirty = false;
   closeReader();
   if (!force && !refresh && hash === lastBase && app.firstChild) return;
   lastBase = hash;
@@ -582,6 +596,15 @@ async function renderBase(hash) {
 
 /* ---------- PDF reader ---------- */
 const reader = $('#reader');
+let pdfLib; // pdf.js is large, so it is fetched the first time a document is opened
+function loadPdfJs() {
+  return pdfLib || (pdfLib = new Promise((resolve, reject) => {
+    const s = h('script', { src: '/static/vendor/pdf.min.js' });
+    s.onload = () => resolve();
+    s.onerror = () => { s.remove(); pdfLib = null; reject(new Error('PDF viewer failed to load')); };
+    document.head.append(s);
+  }));
+}
 let R = null; // current reader state
 function closeReader() {
   if (!R && reader.hidden) return;
@@ -629,11 +652,14 @@ async function openReader(id) {
   scroll.focus({ preventScroll: true });
 
   try {
+    const viewer = loadPdfJs();
+    viewer.catch(() => {}); // reported by the await below
     const info = await api('/api/files/' + eid);
     if (R !== st) return;
     if (info.node.is_folder) { location.hash = '#/'; return; }
     title.textContent = niceName(info.node); document.title = niceName(info.node) + ' · UPNOTES';
-    if (typeof pdfjsLib === 'undefined') throw new Error('PDF viewer failed to load');
+    await viewer;
+    if (R !== st) return;
     pdfjsLib.GlobalWorkerOptions.workerSrc = '/static/vendor/pdf.worker.min.js';
     st.pdf = await pdfjsLib.getDocument({ url: `/files/${eid}/view`, isEvalSupported: false }).promise;
     if (R !== st) return;
@@ -754,12 +780,15 @@ scrim.addEventListener('click', () => menu(false));
 side.addEventListener('click', e => { if (e.target.closest('a')) menu(false); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') menu(false); });
 window.addEventListener('hashchange', () => { menu(false); route(); });
-api('/api/home').then(d => {
+// Ask for everything the first screen needs at once; drawing waits for sign-in and type names.
+prefetch('/api/home').then(d => {
   libTotal = d.files; counts = d.counts;
   paintCounts();
   updateSideProg();
 }).catch(() => {});
-fetchNotices().then(l => setNoticeCount(l.length));
+prefetch('/api/notices').then(d => setNoticeCount((d.items || []).length)).catch(() => {});
+if (isLibrary(location.hash || '#/')) prefetch(exploreURL(readFilters(location.hash || '#/', true)));
+else if (location.hash.startsWith('#/read/')) prefetch(exploreURL(readFilters('#/')));
 try { localStorage.removeItem('gcm_progress'); } catch {} // old browser-only progress is replaced by account progress
 updateSavedCount();
-Promise.all([loadMe(), loadTypes()]).then(() => { if (!LABELS[S.type]) S.type = ''; route(); });
+Promise.all([loadMe(), loadTypes()]).then(() => { if (!LABELS[S.type]) S.type = ''; return route(); }).finally(() => early.clear());
